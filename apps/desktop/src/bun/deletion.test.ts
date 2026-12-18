@@ -130,6 +130,7 @@ test("deleting a conversation shows what it affects, then removes it and every e
   app.study.delete(target);
   const [usage] = app.knowledge.search({ query: "ask someone" })[0]!.usages;
   const history = app.learner.history(usage!.id);
+  const state = app.learner.state(usage!.id);
   const after = library();
   const conversation = app.conversation.get(session.id);
   app.close();
@@ -149,6 +150,7 @@ test("deleting a conversation shows what it affects, then removes it and every e
   expect(history.map((o) => [o.label, o.sources.map((s) => "blockId" in s)])).toEqual([
     ["誤った形で言った", [true]],
   ]);
+  expect(state).toMatchObject({ proficiency: null, stumbles: 1 });
 });
 
 test("deleting a note offers to delete the same sentence left in review items and other days' notes", async () => {

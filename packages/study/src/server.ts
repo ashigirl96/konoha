@@ -11,6 +11,7 @@ import { isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
+import type { SelfAssessment } from "@kotoha/learner/contract";
 import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
@@ -266,6 +267,17 @@ export class StudyService {
 
   deleteSends(ids: string[]) {
     this.db.delete(externalSends).where(inArray(externalSends.id, ids)).run();
+  }
+
+  // A self-assessment from reviewing a library item, kept for each usage the item practices.
+  review(itemId: string, rating: SelfAssessment): void {
+    const item = this.knowledge.get(itemId);
+    if (!item) throw new Error(`Unknown Knowledge Item: ${itemId}`);
+    this.learner.assess(
+      itemId,
+      item.usages.map((u) => u.id),
+      rating,
+    );
   }
 
   getAnalysisRun(id: string): AnalysisRun {

@@ -19,10 +19,12 @@ export function Library({
   api,
   onOpenSource,
   onOpenUsage,
+  onReview,
 }: {
   api: LibraryApi;
   onOpenSource(source: KnowledgeSource): void;
   onOpenUsage(usage: Usage): void;
+  onReview(item: KnowledgeItem): void;
 }) {
   const [kind, setKind] = useState<KnowledgeKind>("word");
   const [query, setQuery] = useState("");
@@ -71,12 +73,21 @@ export function Library({
           <li key={item.id} className="rounded-lg border border-gray-200 p-3">
             <div className="flex items-start justify-between gap-2">
               <p className="font-semibold">{item.headword}</p>
-              <DeleteItem
-                api={api}
-                item={item}
-                onDeleted={() => setDeleted((n) => n + 1)}
-                onError={(e) => setError(String(e))}
-              />
+              <div className="flex shrink-0 items-start gap-2">
+                <button
+                  type="button"
+                  onClick={() => onReview(item)}
+                  className="shrink-0 rounded-lg border border-indigo-300 px-2 text-xs text-indigo-700 hover:bg-indigo-50"
+                >
+                  復習する
+                </button>
+                <DeleteItem
+                  api={api}
+                  item={item}
+                  onDeleted={() => setDeleted((n) => n + 1)}
+                  onError={(e) => setError(String(e))}
+                />
+              </div>
             </div>
             <p className="text-sm text-gray-700">{item.meaning}</p>
             {item.examples.map((ex) => (
