@@ -84,3 +84,19 @@ test("saying it ten times in practice leaves the chat share at 3 of 4", () => {
     stumbles: 0,
   });
 });
+
+test("days it came up, chat uses and practice drills are counted apart", () => {
+  const history = [
+    seen({ date: "2026-12-18", section: null, outcome: "mistaken" }),
+    seen({ date: "2026-12-18", section: "practice" }),
+    seen({ date: "2026-12-18", section: "practice" }),
+    seen({ date: "2026-12-18", section: "practice" }),
+    seen({ date: "2026-12-21" }),
+  ];
+
+  expect(stateOf(history)).toMatchObject({
+    days: 2,
+    chat: { used: 1 },
+    practiceUses: 3,
+  });
+});

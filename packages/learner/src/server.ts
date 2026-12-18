@@ -56,20 +56,17 @@ export class LearnerService {
   }
 
   state(usageId: string): LearnerState {
-    const {
-      slot: _,
-      lastSeenOn: __,
-      ...state
-    } = this.standings(this.db).find((s) => s.usageId === usageId) ??
-    this.standing(this.db, usageId, []);
-    return state;
+    return (
+      this.standings(this.db).find((s) => s.state.usageId === usageId) ??
+      standing(usageId, [], undefined, null)
+    ).state;
   }
 
   // Every usage that is practicing, waiting for a slot or mastered.
   board(): ({ usageId: string } & LearnerState)[] {
     return this.standings(this.db)
-      .filter((s) => s.status !== null)
-      .map(({ slot: _, lastSeenOn: __, ...s }) => s);
+      .map((s) => s.state)
+      .filter((s) => s.status !== null);
   }
 
   // Only an answered review is assessed; it ranks practice candidates but never counts as use.
@@ -87,14 +84,14 @@ export class LearnerService {
   setStatus(usageId: string, status: UsageStatus | null): void {
     this.db.transaction((tx) => {
       tx.delete(usageStatuses).where(eq(usageStatuses.usageId, usageId)).run();
-      const practicing = this.standings(tx).filter((s) => s.status === "practicing");
+      const practicing = this.standings(tx).filter((s) => s.state.status === "practicing");
       if (status === "practicing" && practicing.length >= practiceLimit) {
         const bumped = practicing
           .filter((s) => s.slot)
           .toSorted(byPriority)
           .at(-1);
         if (!bumped) throw new Error(`練習中は${practiceLimit}件までです`);
-        tx.delete(usageStatuses).where(eq(usageStatuses.usageId, bumped.usageId)).run();
+        tx.delete(usageStatuses).where(eq(usageStatuses.usageId, bumped.state.usageId)).run();
       }
       if (status !== null)
         tx.insert(usageStatuses).values({ usageId, status, byLearner: true }).run();
@@ -106,23 +103,31 @@ export class LearnerService {
   // Run it in every transaction that changes history, so the slots always match it.
   refill(tx: BunSQLiteDatabase): void {
     const all = this.standings(tx);
-    const freed = all.filter((s) => s.slot && s.status !== "practicing").map((s) => s.usageId);
+    const freed = all
+      .filter((s) => s.slot && s.state.status !== "practicing")
+      .map((s) => s.state.usageId);
     if (freed.length > 0)
       tx.delete(usageStatuses).where(inArray(usageStatuses.usageId, freed)).run();
-    const open = practiceLimit - all.filter((s) => s.status === "practicing").length;
+    const open = practiceLimit - all.filter((s) => s.state.status === "practicing").length;
     const next = all
-      .filter((s) => s.status === "candidate" && !s.byLearner)
+      .filter((s) => s.state.status === "candidate" && !s.state.byLearner)
       .toSorted(byPriority)
       .slice(0, Math.max(open, 0));
     if (next.length > 0)
       tx.insert(usageStatuses)
-        .values(next.map((s) => ({ usageId: s.usageId, status: "practicing", byLearner: false })))
+        .values(
+          next.map((s) => ({
+            usageId: s.state.usageId,
+            status: "practicing" as const,
+            byLearner: false,
+          })),
+        )
         .run();
   }
 
   // shortcut: reads all history on each write; fine for one learner's years of study, page it if
   // writes get slow.
-  private standings(db: BunSQLiteDatabase) {
+  private standings(db: BunSQLiteDatabase): Standing[] {
     const histories = Map.groupBy(
       db
         .select()
@@ -140,43 +145,17 @@ export class LearnerService {
         .all()
         .flatMap((a) => a.usageIds.map((id) => [id, a.rating] as const)),
     );
-    const ids = new Set([
-      ...histories.keys(),
-      ...assessed.keys(),
-      ...db
-        .select({ id: usageStatuses.usageId })
+    const rows = new Map(
+      db
+        .select()
         .from(usageStatuses)
         .all()
-        .map((r) => r.id),
-    ]);
-    return [...ids].map((usageId) =>
-      this.standing(db, usageId, histories.get(usageId) ?? [], assessed.get(usageId)),
+        .map((r) => [r.usageId, r]),
     );
-  }
-
-  private standing(
-    db: BunSQLiteDatabase,
-    usageId: string,
-    history: LearningObservation[],
-    selfAssessment: SelfAssessment | null = null,
-  ) {
-    const row = db.select().from(usageStatuses).where(eq(usageStatuses.usageId, usageId)).get();
-    const state = stateOf(history);
-    const needsPractice = state.stumbles > 0 || selfAssessment === "again";
-    let status: UsageStatus | null = null;
-    if (row?.byLearner) status = row.status;
-    else if (isMastered(history)) status = "mastered";
-    else if (needsPractice) status = row ? "practicing" : "candidate";
-    return {
-      usageId,
-      ...state,
-      status,
-      byLearner: row?.byLearner ?? false,
-      selfAssessment,
-      // An automatically filled practice slot.
-      slot: row !== undefined && !row.byLearner,
-      lastSeenOn: history.at(-1)?.date ?? "",
-    };
+    const ids = new Set([...histories.keys(), ...assessed.keys(), ...rows.keys()]);
+    return [...ids].map((id) =>
+      standing(id, histories.get(id) ?? [], rows.get(id), assessed.get(id) ?? null),
+    );
   }
 
   // Stumbles in the date range, newest first, leaving out usages used unprompted since.
@@ -202,9 +181,34 @@ export class LearnerService {
   }
 }
 
-type Ranked = { selfAssessment: SelfAssessment | null; lastSeenOn: string };
-const rank = ({ selfAssessment }: Ranked) =>
-  selfAssessment === "again" ? 0 : selfAssessment === "said" ? 2 : 1;
+const rank = ({ state }: Standing) =>
+  state.selfAssessment === "again" ? 0 : state.selfAssessment === "said" ? 2 : 1;
 // Asked to see again first, said at the last review last, otherwise most recently seen first.
-const byPriority = (a: Ranked, b: Ranked) =>
+const byPriority = (a: Standing, b: Standing) =>
   rank(a) - rank(b) || b.lastSeenOn.localeCompare(a.lastSeenOn);
+
+type Standing = {
+  state: { usageId: string } & LearnerState;
+  // An automatically filled practice slot.
+  slot: boolean;
+  lastSeenOn: string;
+};
+
+function standing(
+  usageId: string,
+  history: LearningObservation[],
+  row: typeof usageStatuses.$inferSelect | undefined,
+  selfAssessment: SelfAssessment | null,
+): Standing {
+  const state = stateOf(history);
+  let status: UsageStatus | null = null;
+  if (row?.byLearner) status = row.status;
+  else if (isMastered(history)) status = "mastered";
+  else if (state.stumbles > 0 || selfAssessment === "again")
+    status = row ? "practicing" : "candidate";
+  return {
+    state: { usageId, ...state, status, byLearner: row?.byLearner ?? false, selfAssessment },
+    slot: row !== undefined && !row.byLearner,
+    lastSeenOn: history.at(-1)?.date ?? "",
+  };
+}

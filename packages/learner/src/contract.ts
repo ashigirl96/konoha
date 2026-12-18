@@ -45,6 +45,8 @@ export type LearnerState = {
   // Chat and practice are counted apart so drilling never changes how often chat uses it.
   chat: { occasions: number; used: number };
   practiceUses: number;
+  // Days it came up in notes or conversations, whatever happened.
+  days: number;
   status: UsageStatus | null;
   // The learner chose the status, so recomputing from history leaves it alone.
   byLearner: boolean;
@@ -76,6 +78,7 @@ export function stateOf(
     stumbles: history.filter(isStumble).length,
     chat: { occasions: inChat.length, used: inChat.filter((o) => o.outcome === "used").length },
     practiceUses: history.filter((o) => o.section === "practice" && o.outcome === "used").length,
+    days: new Set(history.map((o) => o.date)).size,
   };
 }
 

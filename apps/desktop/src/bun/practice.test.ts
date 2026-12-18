@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import type { AnalysisInput, AnalysisResult, LearningAnalyzer } from "@kotoha/analysis/contract";
 
+import { requestHandlers } from "../rpc";
 import { bootstrap } from "./bootstrap";
 
 process.env.TZ = "Asia/Tokyo";
@@ -113,6 +114,8 @@ test("practice holds at most 10 usages; the 11th waits in the library as a candi
   expect(board.filter((u) => u.status === "practicing")).toHaveLength(10);
   expect(board.filter((u) => u.status === "candidate")).toHaveLength(1);
   expect(app.knowledge.search({ kind: "word" })).toHaveLength(11);
+  const shown = requestHandlers(app)["learner.board"]();
+  expect(shown.map((e) => e.usage.pattern).toSorted()).toEqual(words.toSorted());
   app.close();
 });
 
@@ -196,7 +199,7 @@ test("unprompted use on two days in different scenes masters a usage and frees i
 test("unprompted use on two days in the same scene is not yet mastery", async () => {
   const { app, day } = open();
   await day("2026-12-18", { note: ["word1"] }, stumbledOn(["word1"]));
-  const [{ usageId }] = app.learner.board() as [{ usageId: string }];
+  const { usageId } = app.learner.board()[0]!;
 
   await day("2026-12-19", { lines: ["At work."] }, usedUnprompted(usageId, "At work.", "仕事の話"));
   await day(
@@ -276,7 +279,7 @@ const itemOf = (app: ReturnType<typeof open>["app"], usageId: string) =>
 test("saying it in review is kept as a self-assessment and never counts as use or mastery", async () => {
   const { app, day } = open();
   await day("2026-12-18", { note: ["word1"] }, stumbledOn(["word1"]));
-  const [{ usageId }] = app.learner.board() as [{ usageId: string }];
+  const { usageId } = app.learner.board()[0]!;
 
   for (const date of ["2026-12-19", "2026-12-20", "2026-12-21"]) {
     await day(date, {}, () => ({ knowledge: [] }));
@@ -295,16 +298,13 @@ test("saying it in review is kept as a self-assessment and never counts as use o
 test("open slots go first to what the learner asked to see again and last to what they recently said", async () => {
   const { app, day } = open();
   await day("2026-12-18", { note: words }, stumbledOn(words));
-  const [oldest] = app.learner.board().filter((u) => u.status === "candidate") as [
-    { usageId: string },
-  ];
+  const oldest = app.learner.board().find((u) => u.status === "candidate")!;
   await day("2026-12-19", { note: ["word12", "word13"] }, stumbledOn(["word12", "word13"]));
   const [said, untouched] = app.learner
     .board()
-    .filter((u) => u.status === "candidate" && u.usageId !== oldest.usageId) as [
-    { usageId: string },
-    { usageId: string },
-  ];
+    .filter((u) => u.status === "candidate" && u.usageId !== oldest.usageId)
+    .map(({ usageId }) => ({ usageId }));
+  if (!said || !untouched) throw new Error("expected two new candidates");
   app.study.review(itemOf(app, oldest.usageId), "again");
   app.study.review(itemOf(app, said.usageId), "said");
 

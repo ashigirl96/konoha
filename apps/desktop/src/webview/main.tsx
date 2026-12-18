@@ -5,9 +5,14 @@ import {
   LiveConversation,
   type SettingsApi,
 } from "@kotoha/conversation/ui";
-import type { KnowledgeKind, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
+import type {
+  KnowledgeItem,
+  KnowledgeKind,
+  KnowledgeSource,
+  Usage,
+} from "@kotoha/knowledge/contract";
 import { Library } from "@kotoha/knowledge/ui";
-import { UsageHistory } from "@kotoha/learner/ui";
+import { PracticeBoard, type PracticeBoardApi, Review, UsageHistory } from "@kotoha/learner/ui";
 import { StudyHistory, TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
@@ -51,6 +56,11 @@ const usageHistoryApi = {
   history: (usageId: string) => rpc.request["learner.usageHistory"]({ usageId }),
 };
 
+const practiceApi: PracticeBoardApi = {
+  board: () => rpc.request["learner.board"](),
+  setStatus: (usageId, status) => rpc.request["learner.setStatus"]({ usageId, status }),
+};
+
 const conversationApi: ConversationApi = {
   hasApiKey: () => rpc.request["conversation.hasApiKey"](),
   setApiKey: (key) => rpc.request["conversation.setApiKey"]({ key }),
@@ -68,13 +78,15 @@ const settingsApi: SettingsApi = {
 };
 
 type Screen =
-  | { name: "today" | "library" | "history" | "settings" }
+  | { name: "today" | "library" | "practice" | "history" | "settings" }
   | { name: "source"; date: string; highlightId: string }
-  | { name: "usage"; usage: Usage };
+  | { name: "usage"; usage: Usage; from: "library" | "practice" }
+  | { name: "review"; item: KnowledgeItem };
 
 const tabs = [
   { name: "today", label: "今日の学習" },
   { name: "library", label: "ライブラリ" },
+  { name: "practice", label: "練習中・定着済み" },
   { name: "history", label: "学習履歴" },
   { name: "settings", label: "設定" },
 ] as const;
@@ -129,10 +141,20 @@ function App() {
           key={libraryVisit}
           api={libraryApi}
           onOpenSource={openSource}
-          onOpenUsage={(usage) => setScreen({ name: "usage", usage })}
+          onOpenUsage={(usage) => setScreen({ name: "usage", usage, from: "library" })}
+          onReview={(item) => setScreen({ name: "review", item })}
         />
       </main>
-      {screen.name === "usage" && (
+      {screen.name === "practice" && (
+        <main className="mx-auto max-w-2xl p-8">
+          <h1 className="mb-6 text-2xl font-bold">練習中・定着済み</h1>
+          <PracticeBoard
+            api={practiceApi}
+            onOpenUsage={(usage) => setScreen({ name: "usage", usage, from: "practice" })}
+          />
+        </main>
+      )}
+      {screen.name === "review" && (
         <main className="mx-auto max-w-2xl p-8">
           <button
             type="button"
@@ -140,6 +162,22 @@ function App() {
             className="mb-4 text-sm text-indigo-700"
           >
             ← ライブラリへ戻る
+          </button>
+          <Review
+            key={screen.item.id}
+            item={screen.item}
+            onRate={(rating) => rpc.request["study.review"]({ itemId: screen.item.id, rating })}
+          />
+        </main>
+      )}
+      {screen.name === "usage" && (
+        <main className="mx-auto max-w-2xl p-8">
+          <button
+            type="button"
+            onClick={() => setScreen({ name: screen.from })}
+            className="mb-4 text-sm text-indigo-700"
+          >
+            ← {screen.from === "library" ? "ライブラリ" : "練習中・定着済み"}へ戻る
           </button>
           <UsageHistory api={usageHistoryApi} usage={screen.usage} onOpenSource={openSource} />
         </main>
