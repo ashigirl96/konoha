@@ -131,10 +131,10 @@ export class KnowledgeService {
       .orderBy(sql`${knowledgeItemUsages}.rowid`)
       .all();
     const usagesOf = Map.groupBy(links, (l) => l.itemId);
-    return rows.map(({ retractedCorrections: _, ...row }) => ({
-      ...row,
-      usages: (usagesOf.get(row.id) ?? []).map((l): Usage => l.usage),
-    }));
+    return rows.map((row) => {
+      const { retractedCorrections: _, ...item } = row;
+      return { ...item, usages: (usagesOf.get(row.id) ?? []).map((l): Usage => l.usage) };
+    });
   }
 
   // Runs inside the caller's transaction so knowledge lands together with the rest of the analysis.
