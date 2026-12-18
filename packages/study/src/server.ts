@@ -207,6 +207,30 @@ export class StudyService {
     return this.enqueue(run.sessionId, run.noteVersion, input, reanalyzes);
   }
 
+  // Stars or unstars a line; once it has been analyzed, the exchange around it is reviewed again so
+  // its evidence follows the star. Returns that review, or null when the line awaits analysis anyway.
+  setBookmark(utteranceId: string, on: boolean): AnalysisRun | null {
+    this.conversation.setBookmark(utteranceId, on);
+    const run = this.db
+      .select({ sessionId: analysisRuns.sessionId, input: analysisRuns.input })
+      .from(analysisRuns)
+      .where(notInArray(analysisRuns.status, ["failed", "interrupted"]))
+      .all()
+      .find(({ input }) => utterancesOf(input).some((u) => u.id === utteranceId));
+    if (!run) return null;
+    const conversation = this.conversation.get(run.sessionId);
+    const lines = analyzable(conversation);
+    const at = lines.findIndex((u) => u.id === utteranceId);
+    // shortcut: a fixed window of the turns around the line, widen it if reviews misjudge the help given.
+    const utterances = lines.slice(Math.max(0, at - 3), at + 2);
+    return this.enqueue(run.sessionId, this.note.get(run.input.date).version, {
+      date: run.input.date,
+      noteBlocks: [],
+      utterances,
+      bookmarks: bookmarksOn(conversation, utterances),
+    });
+  }
+
   // Takes back a correction together with the stumbles it stood for.
   retractCorrection(itemId: string, correction: Correction) {
     this.db.transaction((tx) => {

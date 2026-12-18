@@ -422,3 +422,103 @@ test("a retracted judgment leaves the usage's history, proficiency and later re-
   expect(state).toMatchObject({ stumbles: 0, proficiency: null });
   expect(mistakes).toEqual([]);
 });
+
+test("unstarring an analyzed line reviews just the exchange around it, dropping only the star", async () => {
+  const slip = "I asked to my neighbor for help.";
+  const fixed = "I asked my neighbor for help.";
+  // Cites only what it was given, as a real analyzer would.
+  const analyzer = new LookingAnalyzer((input, lookup) => {
+    const has = (text: string) => input.utterances.some((u) => u.text === text);
+    const [known] = lookup.searchKnowledge(fixed);
+    const note = input.noteBlocks.map((b) => ({ type: "note" as const, blockId: b.id }));
+    return {
+      usages: [{ key: "ask", ...ask, ...(known && { existingUsageId: known.usages[0]!.id }) }],
+      knowledge: has(slip)
+        ? [
+            {
+              ...(known && { existingItemId: known.id }),
+              kind: "example",
+              headword: fixed,
+              meaning: "隣の人に助けを求めた",
+              examples: [],
+              usageKeys: ["ask"],
+              sources: [said(input, slip)],
+            },
+          ]
+        : [],
+      observations: [
+        ...(has(slip)
+          ? [
+              {
+                usageKey: "ask",
+                outcome: "mistaken" as const,
+                support: "none" as const,
+                sources: [said(input, slip), ...note],
+              },
+            ]
+          : []),
+        ...(has(fixed)
+          ? [
+              {
+                usageKey: "ask",
+                outcome: "used" as const,
+                support: "hint" as const,
+                retryOf: 0,
+                sources: [said(input, fixed)],
+              },
+            ]
+          : []),
+      ],
+    };
+  });
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [
+    ["gpt", "You couldn't move the sofa on your own. What did you do?"],
+    ["me", slip],
+    ["gpt", "Try that again. Do you need to after asked?"],
+    ["me", fixed],
+    ["gpt", "Perfect."],
+  ]);
+  const line = app.conversation.get(study.id)!.utterances.find((u) => u.text === slip)!;
+  const notYetAnalyzed = app.study.setBookmark(line.id, true);
+  app.study.saveNote(study.id, "ask to って言っちゃった");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+  const usageId = item!.usages[0]!.id;
+  app.knowledge.edit(item!.id, { meaning: "助けを頼んだ" });
+
+  analyzer.inputs = [];
+  const review = app.study.setBookmark(line.id, false);
+  await app.study.idle();
+  const reviewed = analyzer.inputs.map((i) => [i.utterances.map((u) => u.text), i.noteBlocks]);
+  const history = app.learner.history(usageId);
+  const state = app.learner.state(usageId);
+  const after = app.knowledge.get(item!.id);
+  app.close();
+
+  expect(notYetAnalyzed).toBeNull();
+  expect(review).toMatchObject({ status: "pending" });
+  expect(reviewed).toEqual([
+    [
+      [
+        "You couldn't move the sofa on your own. What did you do?",
+        slip,
+        "Try that again. Do you need to after asked?",
+      ],
+      [],
+    ],
+  ]);
+  expect(
+    history.map((o) => [
+      o.label,
+      o.sources.map((s) => ("blockId" in s ? "note" : s.bookmarkId ? "star" : "said")),
+    ]),
+  ).toEqual([
+    ["誤った形で言った", ["note", "said"]],
+    ["ヒントで言い直せた", ["said"]],
+  ]);
+  expect(state.stumbles).toBe(1);
+  expect(after).toMatchObject({ meaning: "助けを頼んだ", sources: item!.sources });
+});
