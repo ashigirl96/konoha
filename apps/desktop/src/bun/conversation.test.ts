@@ -77,3 +77,30 @@ test("utterances from both sides are saved as they arrive, and a resent batch is
     ["learner", 2000, "Good, thanks. And you?"],
   ]);
 });
+
+test("a dropped call keeps what was received, and reconnecting continues the same conversation", async () => {
+  const app = open();
+  const study = app.study.start();
+  await app.conversation.setApiKey("sk-test");
+  const first = await app.conversation.connect(study.id, "offer-1");
+  app.conversation.record(first.connectionId, [said("me", "e1", "Last weekend I", 0)]);
+  app.conversation.end(first.connectionId);
+  const second = await app.conversation.connect(study.id, "offer-2");
+  app.conversation.record(second.connectionId, [
+    said("gpt", "e1", "Sorry, we got cut off.", 0),
+    { type: "session.closed" },
+  ]);
+  app.conversation.end(second.connectionId);
+  const view = app.conversation.get(study.id)!;
+  app.close();
+
+  expect(second.connectionId).not.toBe(first.connectionId);
+  expect(view.connections.map((c) => [c.id, c.state])).toEqual([
+    [first.connectionId, "gapPossible"],
+    [second.connectionId, "closed"],
+  ]);
+  expect(view.utterances.map((u) => [u.text, u.possiblyIncomplete])).toEqual([
+    ["Last weekend I", true],
+    ["Sorry, we got cut off.", false],
+  ]);
+});

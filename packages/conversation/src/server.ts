@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import { type ConversationView, RecordedEvent } from "./contract";
@@ -121,6 +121,15 @@ export class ConversationService {
     });
   }
 
+  // Called once the WebView has flushed every event of a call, whether it hung up or the call dropped.
+  end(connectionId: string) {
+    this.db
+      .update(liveConnections)
+      .set({ endedAt: this.now().toISOString() })
+      .where(and(eq(liveConnections.id, connectionId), isNull(liveConnections.endedAt)))
+      .run();
+  }
+
   get(studySessionId: string): ConversationView | undefined {
     const conversation = this.db
       .select({ id: conversations.id })
@@ -132,7 +141,7 @@ export class ConversationService {
       .select()
       .from(liveConnections)
       .where(eq(liveConnections.conversationId, conversation.id))
-      .orderBy(asc(liveConnections.connectedAt))
+      .orderBy(asc(liveConnections.connectedAt), sql`rowid`)
       .all();
     const view: ConversationView = { id: conversation.id, connections: [], utterances: [] };
     for (const c of connections) {
