@@ -81,6 +81,7 @@
       "name": "@kotoha/study",
       "dependencies": {
         "@kotoha/analysis": "workspace:*",
+        "@kotoha/conversation": "workspace:*",
         "@kotoha/knowledge": "workspace:*",
         "@kotoha/note": "workspace:*",
         "drizzle-orm": "0.45.4",

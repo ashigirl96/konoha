@@ -1,5 +1,7 @@
+import type { ConversationView } from "@kotoha/conversation/contract";
+import { ConversationLog, ConversationSettingsSummary } from "@kotoha/conversation/ui";
 import type { DailyNote } from "@kotoha/note/contract";
-import { DailyNoteEditor } from "@kotoha/note/ui";
+import { DailyNoteEditor, NoteBlocksView } from "@kotoha/note/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
@@ -150,5 +152,99 @@ function AnalysisStatus({
         </button>
       )}
     </p>
+  );
+}
+
+export type HistoryApi = {
+  history(): Promise<StudySession[]>;
+  note(date: string): Promise<DailyNote>;
+  conversation(sessionId: string): Promise<ConversationView | null>;
+};
+
+type Day = { note: DailyNote; conversations: { session: StudySession; view: ConversationView }[] };
+
+// A day's note and each of its studies' conversations; highlightId marks a note block or utterance.
+export function StudyHistory({
+  api,
+  date,
+  highlightId,
+}: {
+  api: HistoryApi;
+  date?: string;
+  highlightId?: string;
+}) {
+  const [sessions, setSessions] = useState<StudySession[]>([]);
+  const [selected, setSelected] = useState(date);
+  const [day, setDay] = useState<Day>();
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    api.history().then(setSessions, (e: unknown) => setError(String(e)));
+  }, [api]);
+
+  const dates = [...new Set(sessions.map((s) => s.date))];
+  const shown = selected ?? dates[0];
+  useEffect(() => {
+    if (!shown) return;
+    let current = true;
+    const studies = sessions.filter((s) => s.date === shown).toReversed();
+    Promise.all([
+      api.note(shown),
+      Promise.all(
+        studies.map(async (session) => ({ session, view: await api.conversation(session.id) })),
+      ),
+    ]).then(
+      ([note, withViews]) =>
+        current &&
+        setDay({
+          note,
+          conversations: withViews.flatMap(({ session, view }) =>
+            view ? [{ session, view }] : [],
+          ),
+        }),
+      (e: unknown) => current && setError(String(e)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, sessions, shown]);
+
+  return (
+    <section>
+      <nav className="mb-6 flex flex-wrap gap-2" aria-label="日付">
+        {dates.map((d) => (
+          <button
+            key={d}
+            type="button"
+            aria-pressed={d === shown}
+            onClick={() => setSelected(d)}
+            className="rounded-full border px-3 py-1 text-sm aria-pressed:bg-indigo-600 aria-pressed:text-white"
+          >
+            {d}
+          </button>
+        ))}
+      </nav>
+      {error && <p className="text-red-600">{error}</p>}
+      {dates.length === 0 && <p className="text-sm text-gray-500">まだ学習の記録はありません</p>}
+      {day && (
+        <>
+          {day.conversations.map(({ session, view }, i) => (
+            <article key={session.id} className="mb-6 rounded-lg border border-gray-200 p-3">
+              <h2 className="mb-2 font-semibold">
+                会話 {i + 1}（{new Date(session.startedAt).toLocaleTimeString()} 開始）
+              </h2>
+              <ConversationSettingsSummary settings={view.settings} />
+              <ConversationLog view={view} highlightId={highlightId} />
+            </article>
+          ))}
+          <h2 className="mb-2 font-semibold">メモ（{day.note.date}）</h2>
+          {day.note.blocks.length > 0 ? (
+            <NoteBlocksView note={day.note} highlightBlockId={highlightId} />
+          ) : (
+            <p className="text-sm text-gray-500">メモはありません</p>
+          )}
+        </>
+      )}
+    </section>
   );
 }

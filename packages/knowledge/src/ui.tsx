@@ -79,13 +79,13 @@ export function Library({
             ))}
             <ul className="mt-2 space-y-1">
               {item.sources.map((s) => (
-                <li key={`${s.date}:${s.blockId}:${s.excerpt}`}>
+                <li key={`${s.date}:${"blockId" in s ? s.blockId : s.utteranceId}:${s.excerpt}`}>
                   <button
                     type="button"
                     onClick={() => onOpenSource(s)}
                     className="text-left text-xs text-indigo-700 hover:underline"
                   >
-                    {s.date} のメモ: {s.excerpt}
+                    {s.date} の{"blockId" in s ? "メモ" : "会話"}: {s.excerpt}
                   </button>
                 </li>
               ))}
