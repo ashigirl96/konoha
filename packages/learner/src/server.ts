@@ -8,6 +8,7 @@ import {
   type LearnerState,
   type LearningObservation,
   type NewObservation,
+  type SelfAssessment,
   type UsageStatus,
   isMastered,
   labelOf,
@@ -15,12 +16,15 @@ import {
   proficiencyOf,
   stateOf,
 } from "./contract";
-import { learningObservations, usageStatuses } from "./schema";
+import { learningObservations, selfAssessments, usageStatuses } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/learner", import.meta.url));
 
 export class LearnerService {
-  constructor(private readonly db: BunSQLiteDatabase) {}
+  constructor(
+    private readonly db: BunSQLiteDatabase,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
   // Runs inside the caller's transaction so observations land together with the rest of the analysis.
   record(
@@ -52,7 +56,12 @@ export class LearnerService {
   }
 
   state(usageId: string): LearnerState {
-    const { slot: _, ...state } = this.standing(this.db, usageId, this.history(usageId));
+    const {
+      slot: _,
+      lastSeenOn: __,
+      ...state
+    } = this.standings(this.db).find((s) => s.usageId === usageId) ??
+    this.standing(this.db, usageId, []);
     return state;
   }
 
@@ -60,7 +69,17 @@ export class LearnerService {
   board(): ({ usageId: string } & LearnerState)[] {
     return this.standings(this.db)
       .filter((s) => s.status !== null)
-      .map(({ slot: _, ...s }) => s);
+      .map(({ slot: _, lastSeenOn: __, ...s }) => s);
+  }
+
+  // Only an answered review is assessed; it ranks practice candidates but never counts as use.
+  assess(itemId: string, usageIds: string[], rating: SelfAssessment): void {
+    this.db.transaction((tx) => {
+      tx.insert(selfAssessments)
+        .values({ id: crypto.randomUUID(), itemId, usageIds, rating, at: this.now().toISOString() })
+        .run();
+      this.refill(tx);
+    });
   }
 
   // Null hands the usage back to the automatic rules. Choosing practice when it is full bumps the
@@ -113,34 +132,47 @@ export class LearnerService {
         .all(),
       (o) => o.usageId!,
     );
+    const assessed = new Map(
+      db
+        .select()
+        .from(selfAssessments)
+        .orderBy(selfAssessments.at, sql`rowid`)
+        .all()
+        .flatMap((a) => a.usageIds.map((id) => [id, a.rating] as const)),
+    );
     const ids = new Set([
       ...histories.keys(),
+      ...assessed.keys(),
       ...db
         .select({ id: usageStatuses.usageId })
         .from(usageStatuses)
         .all()
         .map((r) => r.id),
     ]);
-    return [...ids].map((usageId) => this.standing(db, usageId, histories.get(usageId) ?? []));
+    return [...ids].map((usageId) =>
+      this.standing(db, usageId, histories.get(usageId) ?? [], assessed.get(usageId)),
+    );
   }
 
-  private standing(db: BunSQLiteDatabase, usageId: string, history: LearningObservation[]) {
+  private standing(
+    db: BunSQLiteDatabase,
+    usageId: string,
+    history: LearningObservation[],
+    selfAssessment: SelfAssessment | null = null,
+  ) {
     const row = db.select().from(usageStatuses).where(eq(usageStatuses.usageId, usageId)).get();
     const state = stateOf(history);
-    const status = row?.byLearner
-      ? row.status
-      : isMastered(history)
-        ? "mastered"
-        : state.stumbles > 0
-          ? row
-            ? "practicing"
-            : "candidate"
-          : null;
+    const needsPractice = state.stumbles > 0 || selfAssessment === "again";
+    let status: UsageStatus | null = null;
+    if (row?.byLearner) status = row.status;
+    else if (isMastered(history)) status = "mastered";
+    else if (needsPractice) status = row ? "practicing" : "candidate";
     return {
       usageId,
       ...state,
       status,
       byLearner: row?.byLearner ?? false,
+      selfAssessment,
       // An automatically filled practice slot.
       slot: row !== undefined && !row.byLearner,
       lastSeenOn: history.at(-1)?.date ?? "",
@@ -170,6 +202,9 @@ export class LearnerService {
   }
 }
 
-// Most recently seen first.
-const byPriority = (a: { lastSeenOn: string }, b: { lastSeenOn: string }) =>
-  b.lastSeenOn.localeCompare(a.lastSeenOn);
+type Ranked = { selfAssessment: SelfAssessment | null; lastSeenOn: string };
+const rank = ({ selfAssessment }: Ranked) =>
+  selfAssessment === "again" ? 0 : selfAssessment === "said" ? 2 : 1;
+// Asked to see again first, said at the last review last, otherwise most recently seen first.
+const byPriority = (a: Ranked, b: Ranked) =>
+  rank(a) - rank(b) || b.lastSeenOn.localeCompare(a.lastSeenOn);

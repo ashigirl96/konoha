@@ -269,3 +269,75 @@ test("practice already holding ten of the learner's own choices takes no more", 
   expect(() => app.learner.setStatus(waiting, "practicing")).toThrow("練習中は10件までです");
   app.close();
 });
+
+const itemOf = (app: ReturnType<typeof open>["app"], usageId: string) =>
+  app.knowledge.search({}).find((i) => i.usages.some((u) => u.id === usageId))!.id;
+
+test("saying it in review is kept as a self-assessment and never counts as use or mastery", async () => {
+  const { app, day } = open();
+  await day("2026-12-18", { note: ["word1"] }, stumbledOn(["word1"]));
+  const [{ usageId }] = app.learner.board() as [{ usageId: string }];
+
+  for (const date of ["2026-12-19", "2026-12-20", "2026-12-21"]) {
+    await day(date, {}, () => ({ knowledge: [] }));
+    app.study.review(itemOf(app, usageId), "said");
+  }
+
+  expect(app.learner.state(usageId)).toMatchObject({
+    status: "practicing",
+    proficiency: null,
+    spontaneousUses: 0,
+    selfAssessment: "said",
+  });
+  app.close();
+});
+
+test("open slots go first to what the learner asked to see again and last to what they recently said", async () => {
+  const { app, day } = open();
+  await day("2026-12-18", { note: words }, stumbledOn(words));
+  const [oldest] = app.learner.board().filter((u) => u.status === "candidate") as [
+    { usageId: string },
+  ];
+  await day("2026-12-19", { note: ["word12", "word13"] }, stumbledOn(["word12", "word13"]));
+  const [said, untouched] = app.learner
+    .board()
+    .filter((u) => u.status === "candidate" && u.usageId !== oldest.usageId) as [
+    { usageId: string },
+    { usageId: string },
+  ];
+  app.study.review(itemOf(app, oldest.usageId), "again");
+  app.study.review(itemOf(app, said.usageId), "said");
+
+  const practicing = app.learner.board().filter((u) => u.status === "practicing");
+  app.learner.setStatus(practicing[0]!.usageId, "candidate");
+  app.learner.setStatus(practicing[1]!.usageId, "candidate");
+
+  expect([oldest, untouched, said].map(({ usageId }) => app.learner.state(usageId).status)).toEqual(
+    ["practicing", "practicing", "candidate"],
+  );
+  app.close();
+});
+
+test("an item the learner could not say in review becomes a practice candidate", async () => {
+  const { app, day } = open();
+  await day("2026-12-18", { note: ["distinguish"] }, (input) => ({
+    usages: [{ key: "d", pattern: "distinguish", meaning: "区別する" }],
+    knowledge: [
+      {
+        kind: "word",
+        headword: "distinguish",
+        meaning: "区別する",
+        examples: [],
+        usageKeys: ["d"],
+        sources: [block(input, "distinguish")],
+      },
+    ],
+  }));
+  const [item] = app.knowledge.search({});
+  expect(app.learner.board()).toEqual([]);
+
+  app.study.review(item!.id, "again");
+
+  expect(app.learner.state(item!.usages[0]!.id).status).toBe("practicing");
+  app.close();
+});

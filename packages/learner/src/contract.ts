@@ -9,6 +9,9 @@ export type Proficiency = "understand" | "reproduce" | "guided" | "spontaneous";
 // A candidate waits for a free practice slot; a usage with no stumble yet has no status.
 export type UsageStatus = "practicing" | "candidate" | "mastered";
 
+// What the learner said of their own answer in review; it never counts as use.
+export type SelfAssessment = "said" | "again";
+
 export const practiceLimit = 10;
 
 export type LearningObservation = {
@@ -45,6 +48,7 @@ export type LearnerState = {
   status: UsageStatus | null;
   // The learner chose the status, so recomputing from history leaves it alone.
   byLearner: boolean;
+  selfAssessment: SelfAssessment | null;
 };
 
 const stages: Proficiency[] = ["understand", "reproduce", "guided", "spontaneous"];
@@ -59,7 +63,7 @@ export function proficiencyOf(o: Omit<LearningObservation, "id">): Proficiency |
 
 export function stateOf(
   history: LearningObservation[],
-): Omit<LearnerState, "status" | "byLearner"> {
+): Omit<LearnerState, "status" | "byLearner" | "selfAssessment"> {
   const levels = history.map(proficiencyOf);
   const spontaneous = history.filter((_, i) => levels[i] === "spontaneous");
   const inChat = history.filter(

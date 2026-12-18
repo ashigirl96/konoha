@@ -29,7 +29,7 @@ export function bootstrap(
   const db = openDatabase(dbPath, options.migrationsFolderOf);
   const note = new NoteService(db);
   const knowledge = new KnowledgeService(db);
-  const learner = new LearnerService(db);
+  const learner = new LearnerService(db, options.now);
   const secrets = options.secrets ?? Bun.secrets;
   const analyzer =
     options.analyzer ??
