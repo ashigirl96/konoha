@@ -10,7 +10,7 @@ import {
 import { KnowledgeService } from "@kotoha/knowledge/server";
 import { LearnerService } from "@kotoha/learner/server";
 import { NoteService } from "@kotoha/note/server";
-import { StudyService } from "@kotoha/study/server";
+import { StudyService, type WritePracticePlan } from "@kotoha/study/server";
 
 import { type MigrationOwner, openDatabase } from "./database";
 
@@ -24,6 +24,7 @@ export function bootstrap(
     // The packaged app ships its own claude binary; elsewhere the SDK finds the installed one.
     claudePath?: string;
     createLiveSession?: CreateLiveSession;
+    writePracticePlan?: WritePracticePlan;
   } = {},
 ) {
   const db = openDatabase(dbPath, options.migrationsFolderOf);
@@ -40,7 +41,16 @@ export function bootstrap(
     });
   const conversation = new ConversationService(db, secrets, options.createLiveSession, options.now);
   return {
-    study: new StudyService(db, note, knowledge, learner, conversation, analyzer, options.now),
+    study: new StudyService(
+      db,
+      note,
+      knowledge,
+      learner,
+      conversation,
+      analyzer,
+      options.now,
+      options.writePracticePlan,
+    ),
     note,
     knowledge,
     learner,
