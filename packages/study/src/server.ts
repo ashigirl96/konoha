@@ -11,6 +11,7 @@ import { type ConversationView, isBookmarkCommand } from "@kotoha/conversation/c
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { Correction, KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
+import type { SelfAssessment } from "@kotoha/learner/contract";
 import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
@@ -237,6 +238,17 @@ export class StudyService {
       const { usageIds, sources } = this.knowledge.retractCorrection(tx, itemId, correction);
       this.learner.retractMistakes(tx, usageIds, new Set(sources.map(sourceId)));
     });
+  }
+
+  // A self-assessment from reviewing a library item, kept for each usage the item practices.
+  review(itemId: string, rating: SelfAssessment): void {
+    const item = this.knowledge.get(itemId);
+    if (!item) throw new Error(`Unknown Knowledge Item: ${itemId}`);
+    this.learner.assess(
+      itemId,
+      item.usages.map((u) => u.id),
+      rating,
+    );
   }
 
   getAnalysisRun(id: string): AnalysisRun {

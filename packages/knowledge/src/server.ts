@@ -100,6 +100,10 @@ export class KnowledgeService {
     return { usageIds, sources: item.sources };
   }
 
+  usages(ids: string[]): Usage[] {
+    return this.db.select().from(usages).where(inArray(usages.id, ids)).all();
+  }
+
   // Runs inside the caller's transaction; returns each usage's ID in the order given.
   recordUsages(
     tx: BunSQLiteDatabase,

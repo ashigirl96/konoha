@@ -408,8 +408,10 @@ test("a retracted judgment leaves the usage's history, proficiency and later re-
   const [item] = app.knowledge.search({});
   const usageId = item!.usages[0]!.id;
   const [judgment] = app.learner.history(usageId);
+  const practicing = app.learner.board().map((s) => [s.usageId, s.status]);
 
   app.learner.retract(judgment!.id);
+  const board = app.learner.board();
   app.study.saveNote(study.id, "I asked to my neighbor for help!");
   app.study.finish(study.id);
   await app.study.idle();
@@ -418,6 +420,8 @@ test("a retracted judgment leaves the usage's history, proficiency and later re-
   const mistakes = app.learner.recentMistakes({ since: study.date, until: study.date });
   app.close();
 
+  expect(practicing).toEqual([[usageId, "practicing"]]);
+  expect(board).toEqual([]);
   expect(history).toEqual([]);
   expect(state).toMatchObject({ stumbles: 0, proficiency: null });
   expect(mistakes).toEqual([]);

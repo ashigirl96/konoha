@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "89e549dc-f110-4431-9a43-e438fe5f1790",
+  "id": "d01d3775-f6f6-4237-8eb5-14f7bdcaa047",
   "prevId": "1a7fac1e-ac7e-4986-9d22-4f3db7a9c24f",
   "tables": {
     "learning_observations": {
@@ -83,13 +83,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "retracted_at": {
-          "name": "retracted_at",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
@@ -108,6 +101,37 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
+    },
+    "usage_statuses": {
+      "name": "usage_statuses",
+      "columns": {
+        "usage_id": {
+          "name": "usage_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "by_learner": {
+          "name": "by_learner",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
