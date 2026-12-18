@@ -59,6 +59,7 @@ const conversationApi: ConversationApi = {
   record: (connectionId, events) => rpc.request["conversation.record"]({ connectionId, events }),
   end: (connectionId) => rpc.request["conversation.end"]({ connectionId }),
   get: (studySessionId) => rpc.request["conversation.get"]({ studySessionId }),
+  setBookmark: (utteranceId, on) => rpc.request["conversation.setBookmark"]({ utteranceId, on }),
 };
 
 const settingsApi: SettingsApi = {

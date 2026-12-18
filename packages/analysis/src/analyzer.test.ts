@@ -53,6 +53,7 @@ const input: AnalysisInput = {
   date: "2026-12-18",
   noteBlocks: [{ id: "b1", text: "She asked me for advice." }],
   utterances: [],
+  bookmarks: [],
 };
 
 const emptyLookup: LearningLookup = {
@@ -215,6 +216,7 @@ test("instructions written in a note or said in the conversation reach Claude on
         possiblyIncomplete: false,
       },
     ],
+    bookmarks: [],
   };
   const claude = fakeClaude(async () => ({ knowledge: [] }));
 

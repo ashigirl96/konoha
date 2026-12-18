@@ -46,6 +46,7 @@ export type AppRPC = {
         params: { studySessionId: string };
         response: ConversationView | null;
       };
+      "conversation.setBookmark": { params: { utteranceId: string; on: boolean }; response: void };
     };
   }>;
   webview: RPCSchema;
@@ -88,5 +89,7 @@ export function requestHandlers({
       conversation.end(connectionId),
     "conversation.get": ({ studySessionId }: { studySessionId: string }) =>
       conversation.get(studySessionId) ?? null,
+    "conversation.setBookmark": ({ utteranceId, on }: { utteranceId: string; on: boolean }) =>
+      conversation.setBookmark(utteranceId, on),
   };
 }

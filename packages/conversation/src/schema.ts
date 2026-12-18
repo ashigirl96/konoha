@@ -42,3 +42,16 @@ export const conversationSettings = sqliteTable("conversation_settings", {
   id: integer("id").primaryKey(),
   value: text("value", { mode: "json" }).notNull(),
 });
+
+// Marks a fragment, not an utterance: utterances are reassembled on every read and their bounds can move.
+export const bookmarks = sqliteTable("bookmarks", {
+  id: text("id").primaryKey(),
+  connectionId: text("connection_id")
+    .notNull()
+    .references(() => liveConnections.id),
+  eventId: text("event_id").notNull(),
+  method: text("method", { enum: ["shortcut", "voice", "star"] }).notNull(),
+  createdAt: text("created_at").notNull(),
+  // Kept after removal so a voice command seen again on the next record does not bring it back.
+  removedAt: text("removed_at"),
+});
