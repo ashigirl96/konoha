@@ -10,12 +10,16 @@ export const Correction = z.object({
 });
 export type Correction = z.infer<typeof Correction>;
 
-// A note block as it read when it was analyzed; the block itself may have changed since.
-export const KnowledgeSource = z.object({
-  date: z.iso.date(),
-  blockId: z.string(),
-  excerpt: z.string(),
-});
+// A note block or an utterance as it read when it was analyzed; a note block may have changed since.
+export const KnowledgeSource = z.union([
+  z.object({ date: z.iso.date(), blockId: z.string(), excerpt: z.string() }),
+  z.object({
+    date: z.iso.date(),
+    sessionId: z.string(),
+    utteranceId: z.string(),
+    excerpt: z.string(),
+  }),
+]);
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>;
 
 export const KnowledgeItem = z.object({

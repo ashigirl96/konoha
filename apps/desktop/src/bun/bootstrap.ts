@@ -29,16 +29,17 @@ export function bootstrap(
   const note = new NoteService(db);
   const knowledge = new KnowledgeService(db);
   const analyzer = options.analyzer ?? unavailableAnalyzer;
+  const conversation = new ConversationService(
+    db,
+    options.secrets,
+    options.createLiveSession,
+    options.now,
+  );
   return {
-    study: new StudyService(db, note, knowledge, analyzer, options.now),
+    study: new StudyService(db, note, knowledge, conversation, analyzer, options.now),
     note,
     knowledge,
-    conversation: new ConversationService(
-      db,
-      options.secrets,
-      options.createLiveSession,
-      options.now,
-    ),
+    conversation,
     close: () => db.$client.close(),
   };
 }

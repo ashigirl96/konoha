@@ -88,7 +88,9 @@ test("finishing a memo-only session files four kinds of items that lead back to 
   );
   const [example] = app.knowledge.search({ kind: "example", query: "NEIGHBOR" });
   const source = example!.sources[0]!;
-  const sourceBlock = app.note.get(source.date).blocks.find((b) => b.id === source.blockId);
+  const sourceBlock = app.note
+    .get(source.date)
+    .blocks.find((b) => "blockId" in source && b.id === source.blockId);
   app.close();
 
   expect(started!.status).toBe("pending");
