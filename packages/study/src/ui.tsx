@@ -1,6 +1,6 @@
 import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor } from "@kotoha/note/ui";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import type { StudySession } from "./contract";
 
@@ -11,7 +11,13 @@ export type StudyApi = {
   saveNote(sessionId: string, text: string): Promise<DailyNote>;
 };
 
-export function TodayStudy({ api }: { api: StudyApi }) {
+export function TodayStudy({
+  api,
+  children,
+}: {
+  api: StudyApi;
+  children?: (current: StudySession) => ReactNode;
+}) {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [error, setError] = useState<string>();
 
@@ -46,6 +52,7 @@ export function TodayStudy({ api }: { api: StudyApi }) {
         学習を始める
       </button>
       {error && <p className="mt-4 text-red-600">{error}</p>}
+      {current && children?.(current)}
       {current && noteApi && (
         <section className="mt-8">
           <h2 className="mb-2 text-lg font-semibold">メモ（{current.date}）</h2>
