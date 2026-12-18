@@ -1,10 +1,18 @@
 import { fileURLToPath } from "node:url";
 
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import { ConversationSettings, type ConversationView, RecordedEvent } from "./contract";
 import {
+  type Bookmark,
+  ConversationSettings,
+  type ConversationView,
+  isBookmarkCommand,
+  RecordedEvent,
+  type Utterance,
+} from "./contract";
+import {
+  bookmarks,
   conversationSettings,
   conversations,
   liveConnections,
@@ -62,6 +70,7 @@ export function instructionsFor(settings: ConversationSettings) {
     instructionLines.speed[settings.speed],
     instructionLines.responseWait[settings.responseWait],
     instructionLines.explanation[settings.explanation],
+    "If the learner says 「今の表現、覚えておきたい」, they are bookmarking what was just said: acknowledge it in a few words and carry on.",
     "Do not delegate to other agents or tools.",
     ...(settings.customInstructions.trim()
       ? [`The learner's own requests:\n${settings.customInstructions.trim()}`]
@@ -171,6 +180,19 @@ export class ConversationService {
             .run();
           continue;
         }
+        if (e.type === "bookmark.shortcut") {
+          tx.insert(bookmarks)
+            .values({
+              id: `${connectionId}/${e.id}`,
+              connectionId,
+              eventId: e.event_id,
+              method: "shortcut",
+              createdAt: this.now().toISOString(),
+            })
+            .onConflictDoNothing()
+            .run();
+          continue;
+        }
         tx.insert(transcriptFragments)
           .values({
             connectionId,
@@ -183,6 +205,31 @@ export class ConversationService {
           .onConflictDoNothing()
           .run();
       }
+    });
+    if (parsed.some((e) => e.type === "session.input_transcript.delta"))
+      this.markSpokenBookmarks(connectionId);
+  }
+
+  // Keyed by the command, so a mark the learner has taken off is not put back by the next record.
+  private markSpokenBookmarks(connectionId: string) {
+    const connection = this.connection(connectionId);
+    if (!connection) return;
+    const { utterances } = this.assemble(connection);
+    utterances.forEach((command, i) => {
+      if (!isBookmarkCommand(command)) return;
+      const target = utterances.slice(0, i).findLast((u) => !isBookmarkCommand(u));
+      if (!target) return;
+      this.db
+        .insert(bookmarks)
+        .values({
+          id: `${connectionId}/voice/${command.fragmentEventIds[0]}`,
+          connectionId,
+          eventId: target.fragmentEventIds.at(-1)!,
+          method: "voice",
+          createdAt: this.now().toISOString(),
+        })
+        .onConflictDoNothing()
+        .run();
     });
   }
 
@@ -204,6 +251,64 @@ export class ConversationService {
     return conversation && ConversationSettings.parse(conversation.settings ?? {});
   }
 
+  // Stars or unstars an utterance; unstarring removes every way it was marked.
+  setBookmark(utteranceId: string, on: boolean) {
+    const connectionId = utteranceId.slice(0, utteranceId.indexOf("/"));
+    const connection = this.connection(connectionId);
+    const utterance =
+      connection && this.assemble(connection).utterances.find((u) => u.id === utteranceId);
+    if (!utterance) throw new Error(`Unknown utterance: ${utteranceId}`);
+    const at = this.now().toISOString();
+    if (on) {
+      this.db
+        .insert(bookmarks)
+        .values({
+          id: crypto.randomUUID(),
+          connectionId,
+          eventId: utterance.fragmentEventIds[0]!,
+          method: "star",
+          createdAt: at,
+        })
+        .run();
+      return;
+    }
+    this.db
+      .update(bookmarks)
+      .set({ removedAt: at })
+      .where(
+        and(
+          eq(bookmarks.connectionId, connectionId),
+          inArray(bookmarks.eventId, utterance.fragmentEventIds),
+          isNull(bookmarks.removedAt),
+        ),
+      )
+      .run();
+  }
+
+  private connection(id: string) {
+    return this.db.select().from(liveConnections).where(eq(liveConnections.id, id)).get();
+  }
+
+  private assemble(c: typeof liveConnections.$inferSelect) {
+    const fragments = this.db
+      .select()
+      .from(transcriptFragments)
+      .where(eq(transcriptFragments.connectionId, c.id))
+      .orderBy(asc(transcriptFragments.seq))
+      .all();
+    return assembleTranscript(c.id, [
+      ...fragments.map((f) => ({
+        type: f.type,
+        event_id: f.eventId,
+        delta: f.delta,
+        start_ms: f.startMs,
+        end_ms: f.endMs,
+      })),
+      ...(c.closedConfirmedAt ? [{ type: "session.closed" }] : []),
+      ...(c.endedAt ? [{ type: "connection.ended" }] : []),
+    ]);
+  }
+
   get(studySessionId: string): ConversationView | undefined {
     const conversation = this.db
       .select({ id: conversations.id, settings: conversations.settings })
@@ -222,29 +327,38 @@ export class ConversationService {
       settings: ConversationSettings.parse(conversation.settings ?? {}),
       connections: [],
       utterances: [],
+      bookmarks: [],
     };
     for (const c of connections) {
-      const fragments = this.db
+      const { utterances, gapPossible } = this.assemble(c);
+      const marks = this.db
         .select()
-        .from(transcriptFragments)
-        .where(eq(transcriptFragments.connectionId, c.id))
-        .orderBy(asc(transcriptFragments.seq))
+        .from(bookmarks)
+        .where(and(eq(bookmarks.connectionId, c.id), isNull(bookmarks.removedAt)))
+        .orderBy(asc(bookmarks.createdAt), sql`rowid`)
         .all();
-      const { utterances, gapPossible } = assembleTranscript(c.id, [
-        ...fragments.map((f) => ({
-          type: f.type,
-          event_id: f.eventId,
-          delta: f.delta,
-          start_ms: f.startMs,
-          end_ms: f.endMs,
-        })),
-        ...(c.closedConfirmedAt ? [{ type: "session.closed" }] : []),
-        ...(c.endedAt ? [{ type: "connection.ended" }] : []),
-      ]);
       const state = gapPossible ? "gapPossible" : c.endedAt ? "closed" : "live";
       view.connections.push({ id: c.id, connectedAt: c.connectedAt, state });
       view.utterances.push(...utterances);
+      view.bookmarks.push(...mergeBookmarks(utterances, marks));
     }
     return view;
   }
+}
+
+// Each mark lands on the utterance now holding its fragment; one whose fragment has not been saved yet waits.
+function mergeBookmarks(
+  utterances: Utterance[],
+  marks: (typeof bookmarks.$inferSelect)[],
+): Bookmark[] {
+  const holder = new Map(utterances.flatMap((u) => u.fragmentEventIds.map((e) => [e, u.id])));
+  const merged = new Map<string, Bookmark>();
+  for (const { id, eventId, method, createdAt } of marks) {
+    const utteranceId = holder.get(eventId);
+    if (!utteranceId) continue;
+    const bookmark = merged.get(utteranceId);
+    if (!bookmark) merged.set(utteranceId, { id, utteranceId, methods: [method], createdAt });
+    else if (!bookmark.methods.includes(method)) bookmark.methods.push(method);
+  }
+  return utterances.flatMap((u) => merged.get(u.id) ?? []);
 }
