@@ -7,7 +7,7 @@ import {
   type LearningLookup,
   type Source,
 } from "@kotoha/analysis/contract";
-import { isBookmarkCommand } from "@kotoha/conversation/contract";
+import { type ConversationView, isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
@@ -123,14 +123,7 @@ export class StudyService {
       .run();
     const note = this.note.get(date);
     const conversation = this.conversation.get(sessionId);
-    const utterances = (conversation?.utterances ?? [])
-      .filter((u) => !isBookmarkCommand(u))
-      .map(({ id, speaker, text, possiblyIncomplete }) => ({
-        id,
-        speaker,
-        text,
-        possiblyIncomplete,
-      }));
+    const utterances = analyzable(conversation);
     const sessionRuns = this.db
       .select()
       .from(analysisRuns)
@@ -146,18 +139,42 @@ export class StudyService {
     const isNew = (b: { id: string; text: string }) =>
       b.text.trim() !== "" && !covered.has(inputKey(b));
     const fresh = utterances.filter(isNew);
-    const given = new Set(fresh.map((u) => u.id));
     const input = {
       date,
       noteBlocks: note.blocks.filter(isNew),
       utterances: fresh,
-      bookmarks: (conversation?.bookmarks ?? [])
-        .filter((b) => given.has(b.utteranceId))
-        .map(({ id, utteranceId }) => ({ id, utteranceId })),
+      bookmarks: bookmarksOn(conversation, fresh),
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) return null;
 
     return this.enqueue(sessionId, note.version, input);
+  }
+
+  // Analyzes the session's held fragments again as they read now, together with whatever was
+  // added since; null when nothing is held.
+  reanalyzeHeld(sessionId: string): AnalysisRun | null {
+    const held = this.heldOf(sessionId);
+    if (held.length === 0) return null;
+    const { date } = this.session(sessionId);
+    const cited = new Set(held.flatMap((h) => h.sources.map(sourceId)));
+    const covered = this.coveredInputs(date);
+    const wanted = (b: { id: string; text: string }) =>
+      b.text.trim() !== "" && (cited.has(b.id) || !covered.has(inputKey(b)));
+    const note = this.note.get(date);
+    const conversation = this.conversation.get(sessionId);
+    const utterances = analyzable(conversation).filter(wanted);
+    const input = {
+      date,
+      noteBlocks: note.blocks.filter(wanted),
+      utterances,
+      bookmarks: bookmarksOn(conversation, utterances),
+    };
+    return this.enqueue(
+      sessionId,
+      note.version,
+      input,
+      held.map((h) => h.id),
+    );
   }
 
   // Analyzes a failed or interrupted run's saved input again under a new run ID, leaving out
@@ -166,7 +183,14 @@ export class StudyService {
     const run = this.runRow(runId);
     if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
     const covered = this.coveredInputs(run.input.date);
-    const isNew = (b: { id: string; text: string }) => !covered.has(inputKey(b));
+    const reanalyzes = run.reanalyzes ?? [];
+    const stillHeld = new Set(
+      this.heldOf(run.sessionId)
+        .filter((h) => reanalyzes.includes(h.id))
+        .flatMap((h) => h.sources.map(sourceId)),
+    );
+    const isNew = (b: { id: string; text: string }) =>
+      stillHeld.has(b.id) || !covered.has(inputKey(b));
     const utterances = utterancesOf(run.input).filter(isNew);
     const kept = new Set(utterances.map((u) => u.id));
     const input = {
@@ -180,7 +204,7 @@ export class StudyService {
       const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0]!;
       return toRun(covered.get(inputKey(first))!);
     }
-    return this.enqueue(run.sessionId, run.noteVersion, input);
+    return this.enqueue(run.sessionId, run.noteVersion, input, reanalyzes);
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -213,7 +237,12 @@ export class StudyService {
     );
   }
 
-  private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {
+  private enqueue(
+    sessionId: string,
+    noteVersion: number,
+    input: AnalysisInput,
+    reanalyzes: string[] = [],
+  ): AnalysisRun {
     const row = {
       id: crypto.randomUUID(),
       sessionId,
@@ -222,13 +251,19 @@ export class StudyService {
       status: "pending" as const,
       summary: null,
       error: null,
+      reanalyzes,
     };
     this.db.insert(analysisRuns).values(row).run();
-    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input));
+    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input, reanalyzes));
     return toRun(row);
   }
 
-  private async analyze(runId: string, sessionId: string, input: AnalysisInput): Promise<void> {
+  private async analyze(
+    runId: string,
+    sessionId: string,
+    input: AnalysisInput,
+    reanalyzes: string[],
+  ): Promise<void> {
     // Moves the run on only from the expected status, so a run another process has since marked
     // interrupted (and retried) can never land its result.
     const advance = (
@@ -303,6 +338,11 @@ export class StudyService {
             sources: withBookmarks(input, cite(sources)),
           })),
         );
+        if (reanalyzes.length > 0)
+          tx.update(heldFragments)
+            .set({ settledByRunId: runId })
+            .where(and(inArray(heldFragments.id, reanalyzes), isNull(heldFragments.settledByRunId)))
+            .run();
         if (held.length > 0) tx.insert(heldFragments).values(held).run();
         const corrections = findings.filter((f) => f.correction).length;
         const saved = advance(
@@ -371,6 +411,30 @@ const excerpt = { blocks: 5, chars: 200 };
 const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
 // Runs saved before conversations were analyzed have no utterances.
 const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
+
+// Bookmark commands are how the learner starred a line, not something they said to learn from.
+function analyzable(conversation: ConversationView | undefined): AnalysisInput["utterances"] {
+  return (conversation?.utterances ?? [])
+    .filter((u) => !isBookmarkCommand(u))
+    .map(({ id, speaker, text, possiblyIncomplete }) => ({
+      id,
+      speaker,
+      text,
+      possiblyIncomplete,
+    }));
+}
+
+function bookmarksOn(
+  conversation: ConversationView | undefined,
+  utterances: { id: string }[],
+): AnalysisInput["bookmarks"] {
+  const given = new Set(utterances.map((u) => u.id));
+  return (conversation?.bookmarks ?? [])
+    .filter((b) => given.has(b.utteranceId))
+    .map(({ id, utteranceId }) => ({ id, utteranceId }));
+}
+
+const sourceId = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
 
 // Drops some observations, pointing retries of a dropped one at nothing.
 function withoutObservations<T extends { retryOf?: number }>(all: T[], dropped: T[]): T[] {

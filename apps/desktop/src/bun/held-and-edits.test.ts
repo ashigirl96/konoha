@@ -23,7 +23,10 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 class LookingAnalyzer implements LearningAnalyzer {
   inputs: AnalysisInput[] = [];
   constructor(
-    public look: (input: AnalysisInput, lookup: LearningLookup) => AnalysisResult | Promise<AnalysisResult>,
+    public look: (
+      input: AnalysisInput,
+      lookup: LearningLookup,
+    ) => AnalysisResult | Promise<AnalysisResult>,
   ) {}
   async analyze(input: AnalysisInput, lookup: LearningLookup) {
     this.inputs.push(input);
@@ -110,4 +113,122 @@ test("a mistake resting only on a line cut off by a dropped call is held, not co
 
   expect(mistakes).toEqual([]);
   expect(held).toMatchObject([{ reason: "incomplete", sources: [{ excerpt: cut }] }]);
+});
+
+test("an unsettled fragment and a line the note contradicts are held with their original text, and the rest is filed", async () => {
+  const analyzer = new LookingAnalyzer((input) => ({
+    knowledge: [
+      {
+        kind: "word",
+        headword: "distinguish",
+        meaning: "区別する",
+        examples: [],
+        sources: [written(input, "distinguish = 区別する")],
+      },
+    ],
+    held: [
+      { excerpt: "bank", reason: "meaning_unsettled", sources: [written(input, "bank って？")] },
+      {
+        excerpt: "I'm working at bank",
+        reason: "transcript_note_mismatch",
+        sources: [
+          said(input, "I'm walking at bank."),
+          written(input, "I'm working at a bank って言った"),
+        ],
+      },
+    ],
+  }));
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [["me", "I'm walking at bank."]]);
+  app.study.saveNote(
+    study.id,
+    "bank って？\ndistinguish = 区別する\nI'm working at a bank って言った",
+  );
+  app.study.finish(study.id);
+  await app.study.idle();
+  const held = heldOf(app, study.id);
+  const library = app.knowledge.search({});
+  app.close();
+
+  expect(held.map((h) => [h.reason, h.sources.map((s) => s.excerpt)])).toEqual([
+    ["meaning_unsettled", ["bank って？"]],
+    ["transcript_note_mismatch", ["I'm walking at bank.", "I'm working at a bank って言った"]],
+  ]);
+  expect(library.map((i) => i.headword)).toEqual(["distinguish"]);
+});
+
+test("held fragments are analyzed again with the note added since, and settle once that succeeds", async () => {
+  const analyzer = new LookingAnalyzer((input) => ({
+    knowledge: [],
+    held: [
+      { excerpt: "bank", reason: "meaning_unsettled", sources: [written(input, "bank って？")] },
+    ],
+  }));
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [["me", "I went to the bank."]]);
+  app.study.saveNote(study.id, "bank って？");
+  app.study.finish(study.id);
+  await app.study.idle();
+
+  app.study.saveNote(study.id, "bank って？\n川の土手のこと");
+  analyzer.look = (input) => {
+    if (input.noteBlocks.length < 2) throw new Error("the note added since is missing");
+    return {
+      knowledge: [
+        {
+          kind: "word",
+          headword: "bank",
+          meaning: "土手",
+          examples: [],
+          sources: [written(input, "bank って？"), written(input, "川の土手のこと")],
+        },
+      ],
+    };
+  };
+  analyzer.inputs = [];
+  app.study.reanalyzeHeld(study.id);
+  await app.study.idle();
+  const input = analyzer.inputs[0]!;
+  const held = heldOf(app, study.id);
+  const [bank] = app.knowledge.search({ query: "bank" });
+  const nothingLeft = app.study.reanalyzeHeld(study.id);
+  app.close();
+
+  expect(input.noteBlocks.map((b) => b.text)).toEqual(["bank って？", "川の土手のこと"]);
+  expect(input.utterances).toEqual([]);
+  expect(held).toEqual([]);
+  expect(bank!.meaning).toBe("土手");
+  expect(nothingLeft).toBeNull();
+});
+
+test("a held re-analysis that fails keeps the fragments held, and its retry still covers them", async () => {
+  const analyzer = new LookingAnalyzer((input) => ({
+    knowledge: [],
+    held: [{ excerpt: "bank", reason: "meaning_unsettled", sources: [said(input, "bank?")] }],
+  }));
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [["me", "bank?"]]);
+  app.study.finish(study.id);
+  await app.study.idle();
+
+  analyzer.look = () => {
+    throw new Error("offline");
+  };
+  const failed = app.study.reanalyzeHeld(study.id)!;
+  await app.study.idle();
+  const stillHeld = heldOf(app, study.id).length;
+  analyzer.look = () => ({ knowledge: [] });
+  analyzer.inputs = [];
+  app.study.retry(failed.id);
+  await app.study.idle();
+  const retried = analyzer.inputs[0]!;
+  const held = heldOf(app, study.id);
+  app.close();
+
+  expect(stillHeld).toBe(1);
+  expect(retried.utterances.map((u) => u.text)).toEqual(["bank?"]);
+  expect(held).toEqual([]);
 });
