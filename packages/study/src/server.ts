@@ -14,11 +14,22 @@ import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
-import { and, desc, eq, getTableColumns, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
-import { analysisRuns, studySessions } from "./schema";
+import type { AnalysisRun, HeldFragment, StudyHistoryEntry, StudySession } from "./contract";
+import { analysisRuns, heldFragments, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
 
@@ -78,7 +89,27 @@ export class StudyService {
       .from(studySessions)
       .orderBy(desc(studySessions.startedAt))
       .all()
-      .map((session) => ({ ...session, analysisRun: latestRuns.get(session.id) ?? null }));
+      .map((session) => ({
+        ...session,
+        analysisRun: latestRuns.get(session.id) ?? null,
+        held: this.heldOf(session.id),
+      }));
+  }
+
+  // What the session's runs left unsettled, oldest first.
+  private heldOf(sessionId: string): HeldFragment[] {
+    return this.db
+      .select({
+        id: heldFragments.id,
+        reason: heldFragments.reason,
+        excerpt: heldFragments.excerpt,
+        sources: heldFragments.sources,
+      })
+      .from(heldFragments)
+      .innerJoin(analysisRuns, eq(heldFragments.runId, analysisRuns.id))
+      .where(and(eq(analysisRuns.sessionId, sessionId), isNull(heldFragments.settledByRunId)))
+      .orderBy(sql`${heldFragments}.rowid`)
+      .all();
   }
 
   // Fixes the note blocks and utterances added or changed since earlier runs of the day, then
@@ -218,13 +249,32 @@ export class StudyService {
       );
       const cutOff = new Set(input.utterances.filter((u) => u.possiblyIncomplete).map((u) => u.id));
       // An utterance cut off by a dropped call is unfinished, not wrong.
+      const onlyCutOff = (sources: Source[]) =>
+        sources.every((s) => s.type === "utterance" && cutOff.has(s.utteranceId));
       const findings = result.knowledge.map((finding) =>
-        finding.sources.every((s) => s.type === "utterance" && cutOff.has(s.utteranceId))
-          ? { ...finding, correction: undefined }
-          : finding,
+        onlyCutOff(finding.sources) ? { ...finding, correction: undefined } : finding,
       );
+      const unfinished = result.observations.filter(
+        (o) => o.outcome === "mistaken" && onlyCutOff(o.sources),
+      );
+      const observations = withoutObservations(result.observations, unfinished);
       const cite = (sources: Source[]) =>
         sources.map((s) => toKnowledgeSource(sessionId, input, s));
+      const held = [
+        ...(result.held ?? []),
+        ...unfinished.map((o) => ({
+          reason: "incomplete",
+          excerpt: cite(o.sources)
+            .map((s) => s.excerpt)
+            .join(" / "),
+          sources: o.sources,
+        })),
+      ].map(({ sources, ...h }) => ({
+        ...h,
+        id: crypto.randomUUID(),
+        runId,
+        sources: cite(sources),
+      }));
       this.db.transaction((tx) => {
         const usageIds = this.knowledge.recordUsages(tx, result.usages);
         const usageOf = (key: string) => {
@@ -242,7 +292,7 @@ export class StudyService {
         );
         const { hintRetries, noEnglish } = this.learner.record(
           tx,
-          result.observations.map(({ usageKey, intent, scene, sources, ...o }) => ({
+          observations.map(({ usageKey, intent, scene, sources, ...o }) => ({
             ...o,
             date: input.date,
             sessionId,
@@ -253,6 +303,7 @@ export class StudyService {
             sources: withBookmarks(input, cite(sources)),
           })),
         );
+        if (held.length > 0) tx.insert(heldFragments).values(held).run();
         const corrections = findings.filter((f) => f.correction).length;
         const saved = advance(
           "running",
@@ -320,6 +371,17 @@ const excerpt = { blocks: 5, chars: 200 };
 const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
 // Runs saved before conversations were analyzed have no utterances.
 const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
+
+// Drops some observations, pointing retries of a dropped one at nothing.
+function withoutObservations<T extends { retryOf?: number }>(all: T[], dropped: T[]): T[] {
+  if (dropped.length === 0) return all;
+  const kept = all.filter((o) => !dropped.includes(o));
+  return kept.map((o) => {
+    if (o.retryOf === undefined) return o;
+    const i = kept.indexOf(all[o.retryOf]!);
+    return { ...o, retryOf: i < 0 ? undefined : i };
+  });
+}
 
 // Conversation lines without a section are chat; an event backed only by notes has none.
 function sectionOf(input: AnalysisInput, sources: Source[]) {

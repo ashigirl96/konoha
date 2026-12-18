@@ -1,4 +1,5 @@
 import type { AnalysisInput } from "@kotoha/analysis/contract";
+import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 import type { AnalysisRun, AnalysisSummary } from "./contract";
@@ -21,4 +22,18 @@ export const analysisRuns = sqliteTable("analysis_runs", {
   status: text("status").$type<AnalysisRun["status"]>().notNull(),
   summary: text("summary", { mode: "json" }).$type<AnalysisSummary>(),
   error: text("error"),
+  // Held fragments this run analyzes again; they are settled when it succeeds.
+  reanalyzes: text("reanalyzes", { mode: "json" }).$type<string[]>(),
+});
+
+// What a run could not settle; it waits for the learner until a later run takes it over.
+export const heldFragments = sqliteTable("held_fragments", {
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .notNull()
+    .references(() => analysisRuns.id),
+  excerpt: text("excerpt").notNull(),
+  reason: text("reason").notNull(),
+  sources: text("sources", { mode: "json" }).$type<KnowledgeSource[]>().notNull(),
+  settledByRunId: text("settled_by_run_id").references(() => analysisRuns.id),
 });

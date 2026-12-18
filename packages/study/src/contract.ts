@@ -1,3 +1,4 @@
+import { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { z } from "zod";
 
 export const StudySession = z.object({
@@ -29,5 +30,18 @@ export const AnalysisRun = z.object({
 });
 export type AnalysisRun = z.infer<typeof AnalysisRun>;
 
-export const StudyHistoryEntry = StudySession.extend({ analysisRun: AnalysisRun.nullable() });
+// A fragment the analysis could not settle, kept with the original text until it is analyzed again.
+export const HeldFragment = z.object({
+  id: z.string(),
+  // incomplete: a line cut off by a dropped call; lookup_failed; or the analyzer's own reason.
+  reason: z.string(),
+  excerpt: z.string(),
+  sources: z.array(KnowledgeSource),
+});
+export type HeldFragment = z.infer<typeof HeldFragment>;
+
+export const StudyHistoryEntry = StudySession.extend({
+  analysisRun: AnalysisRun.nullable(),
+  held: z.array(HeldFragment),
+});
 export type StudyHistoryEntry = z.infer<typeof StudyHistoryEntry>;
