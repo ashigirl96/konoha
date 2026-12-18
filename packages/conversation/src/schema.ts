@@ -4,6 +4,8 @@ export const conversations = sqliteTable("conversations", {
   id: text("id").primaryKey(),
   studySessionId: text("study_session_id").notNull().unique(),
   createdAt: text("created_at").notNull(),
+  // Settings fixed at the first connection; null on rows made before settings existed, which used the defaults.
+  settings: text("settings", { mode: "json" }),
 });
 
 export const liveConnections = sqliteTable("live_connections", {
@@ -34,3 +36,9 @@ export const transcriptFragments = sqliteTable(
   },
   (t) => [unique().on(t.connectionId, t.eventId)],
 );
+
+// One row: the settings the next conversation will use.
+export const conversationSettings = sqliteTable("conversation_settings", {
+  id: integer("id").primaryKey(),
+  value: text("value", { mode: "json" }).notNull(),
+});

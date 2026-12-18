@@ -35,8 +35,47 @@ export const LiveConnection = z.object({
 });
 export type LiveConnection = z.infer<typeof LiveConnection>;
 
+// Built-in voices of `gpt-live-1.1` (openai@7.77.0 `MediaSessionConfig` voice union); marin is the API default.
+export const liveVoices = [
+  "alloy",
+  "ash",
+  "ballad",
+  "beacon",
+  "bossa",
+  "cedar",
+  "cinder",
+  "coral",
+  "delta",
+  "echo",
+  "gleam",
+  "marin",
+  "meridian",
+  "quartz",
+  "ripple",
+  "sage",
+  "shida",
+  "shimmer",
+  "stone",
+  "tempo",
+  "verse",
+  "vesper",
+  "willow",
+] as const;
+
+// Every field has a default so settings saved by an older version still parse.
+export const ConversationSettings = z.object({
+  explanation: z.enum(["japaneseOnRequest", "englishOnly"]).default("japaneseOnRequest"),
+  speed: z.enum(["slow", "slightlySlow", "natural"]).default("slightlySlow"),
+  voice: z.enum(liveVoices).default("marin"),
+  correction: z.enum(["onRequest", "brief"]).default("onRequest"),
+  responseWait: z.enum(["long", "normal"]).default("long"),
+  customInstructions: z.string().max(2000).default(""),
+});
+export type ConversationSettings = z.infer<typeof ConversationSettings>;
+
 export const ConversationView = z.object({
   id: z.string(),
+  settings: ConversationSettings,
   connections: z.array(LiveConnection),
   utterances: z.array(Utterance),
 });
