@@ -11,7 +11,7 @@ import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, ne, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import type { AnalysisRun, StudySession } from "./contract";
@@ -21,7 +21,6 @@ export const migrationsFolder = fileURLToPath(new URL("../migrations/study", imp
 
 export class StudyService {
   private queue = Promise.resolve();
-  private readonly lookup: LearningLookup;
 
   constructor(
     private readonly db: BunSQLiteDatabase,
@@ -29,12 +28,7 @@ export class StudyService {
     private readonly knowledge: KnowledgeService,
     private readonly analyzer: LearningAnalyzer,
     private readonly now: () => Date = () => new Date(),
-  ) {
-    this.lookup = {
-      searchKnowledge: (query) => knowledge.search({ query }),
-      getKnowledge: (id) => knowledge.get(id),
-    };
-  }
+  ) {}
 
   start(): StudySession {
     const at = this.now();
@@ -111,7 +105,9 @@ export class StudyService {
       db.update(analysisRuns).set(values).where(eq(analysisRuns.id, runId)).run();
     try {
       setRun({ status: "running" });
-      const result = AnalysisResult.parse(await this.analyzer.analyze(input, this.lookup));
+      const result = AnalysisResult.parse(
+        await this.analyzer.analyze(input, this.lookupFor(input.date)),
+      );
       this.db.transaction((tx) => {
         const { created, reappeared } = this.knowledge.record(
           tx,
@@ -134,12 +130,41 @@ export class StudyService {
     }
   }
 
+  // Past learning as the analyzer may see it: only days before the analyzed one, within a window.
+  private lookupFor(date: string): LearningLookup {
+    const since = new Date(Date.parse(date) - lookbackDays * 86_400_000).toISOString().slice(0, 10);
+    return {
+      searchKnowledge: (query) => this.knowledge.search({ query }),
+      getKnowledge: (id) => this.knowledge.get(id),
+      getLearningHistory: () => [],
+      getRecentMistakes: () => [],
+      getPreviousSessions: () =>
+        this.db
+          .selectDistinct({ date: studySessions.date })
+          .from(studySessions)
+          .where(and(lt(studySessions.date, date), gte(studySessions.date, since)))
+          .orderBy(desc(studySessions.date))
+          .all()
+          .map(({ date }) => ({
+            date,
+            notes: this.note
+              .get(date)
+              .blocks.filter((b) => b.text.trim() !== "")
+              .slice(0, excerpt.blocks)
+              .map((b) => b.text.slice(0, excerpt.chars)),
+          })),
+    };
+  }
+
   private session(id: string): StudySession {
     const session = this.db.select().from(studySessions).where(eq(studySessions.id, id)).get();
     if (!session) throw new Error(`Unknown Study Session: ${id}`);
     return session;
   }
 }
+
+const lookbackDays = 30;
+const excerpt = { blocks: 5, chars: 200 };
 
 const blockKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
 
