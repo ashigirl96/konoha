@@ -1,7 +1,12 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { LiveCall, type LiveCallState } from "./browser";
-import type { ConversationView, RecordedEvent } from "./contract";
+import {
+  type ConversationSettings,
+  type ConversationView,
+  liveVoices,
+  type RecordedEvent,
+} from "./contract";
 
 export type ConversationApi = {
   hasApiKey(): Promise<boolean>;
@@ -174,6 +179,115 @@ function ApiKeyForm({ onSave }: { onSave: (key: string) => Promise<void> }) {
       <button type="submit" className="rounded-lg border px-4 py-1.5">
         保存
       </button>
+    </form>
+  );
+}
+
+export type SettingsApi = {
+  get(): Promise<ConversationSettings>;
+  save(settings: ConversationSettings): Promise<void>;
+};
+
+const choices = {
+  explanation: {
+    label: "会話と解説",
+    options: {
+      japaneseOnRequest: "英語で会話し、頼んだときは日本語で短く説明する",
+      englishOnly: "説明も英語で受ける",
+    },
+  },
+  speed: {
+    label: "速度",
+    options: { slow: "ゆっくり", slightlySlow: "ややゆっくり", natural: "ふつう" },
+  },
+  correction: {
+    label: "訂正と再挑戦",
+    options: {
+      onRequest: "頼んだときだけ訂正する",
+      brief: "大事な誤りに短いヒントを1回出し、言い直してもらう",
+    },
+  },
+  responseWait: {
+    label: "返答までの間",
+    options: { long: "長めに待つ（言いよどみや短い沈黙で質問を重ねない）", normal: "ふつう" },
+  },
+} as const;
+
+export function ConversationSettingsForm({ api }: { api: SettingsApi }) {
+  const [settings, setSettings] = useState<ConversationSettings>();
+  const [status, setStatus] = useState<string>();
+
+  useEffect(() => {
+    api.get().then(setSettings, (e: unknown) => setStatus(String(e)));
+  }, [api]);
+
+  if (!settings) return <p className="mt-4 text-sm">{status ?? "読み込み中"}</p>;
+
+  const set = (patch: Partial<ConversationSettings>) => {
+    setSettings({ ...settings, ...patch });
+    setStatus(undefined);
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    api.save(settings).then(
+      () => setStatus("保存しました。次の学習の会話から使います。"),
+      (error: unknown) => setStatus(String(error)),
+    );
+  };
+
+  return (
+    <form onSubmit={submit} className="mt-4 flex flex-col gap-4">
+      {(Object.keys(choices) as (keyof typeof choices)[]).map((key) => (
+        <label key={key} className="flex flex-col text-sm">
+          {choices[key].label}
+          <select
+            value={settings[key]}
+            onChange={(e) => set({ [key]: e.target.value })}
+            className="mt-1 rounded border px-2 py-1"
+          >
+            {Object.entries(choices[key].options).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <label className="flex flex-col text-sm">
+        声
+        <select
+          value={settings.voice}
+          onChange={(e) => set({ voice: e.target.value as ConversationSettings["voice"] })}
+          className="mt-1 rounded border px-2 py-1"
+        >
+          {liveVoices.map((voice) => (
+            <option key={voice} value={voice}>
+              {voice === "marin" ? "marin（標準）" : voice}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex flex-col text-sm">
+        カスタム指示（毎回の会話で使う希望。練習テーマは学習前提で管理します）
+        <textarea
+          value={settings.customInstructions}
+          onChange={(e) => set({ customInstructions: e.target.value })}
+          maxLength={2000}
+          rows={4}
+          placeholder="例: 質問は一度に一つにしてください"
+          className="mt-1 rounded border px-2 py-1"
+        />
+      </label>
+      <div className="flex items-center gap-3">
+        <button type="submit" className="rounded-lg bg-indigo-600 px-5 py-2 font-medium text-white">
+          保存
+        </button>
+        {status && (
+          <p className="text-sm text-gray-700" role="status">
+            {status}
+          </p>
+        )}
+      </div>
     </form>
   );
 }

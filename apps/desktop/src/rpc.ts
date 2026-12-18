@@ -1,4 +1,8 @@
-import type { ConversationView, RecordedEvent } from "@kotoha/conversation/contract";
+import type {
+  ConversationSettings,
+  ConversationView,
+  RecordedEvent,
+} from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { StudySession } from "@kotoha/study/contract";
@@ -14,6 +18,8 @@ export type AppRPC = {
       "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
       "conversation.setApiKey": { params: { key: string }; response: void };
+      "conversation.getSettings": { params: undefined; response: ConversationSettings };
+      "conversation.saveSettings": { params: { settings: ConversationSettings }; response: void };
       "conversation.connect": {
         params: { studySessionId: string; offerSdp: string };
         response: { connectionId: string; answerSdp: string };
@@ -50,6 +56,9 @@ export function requestHandlers({
       study.saveNote(sessionId, text),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
+    "conversation.getSettings": () => conversation.getSettings(),
+    "conversation.saveSettings": ({ settings }: { settings: unknown }) =>
+      conversation.saveSettings(settings),
     "conversation.connect": (p: { studySessionId: string; offerSdp: string }) =>
       conversation.connect(p.studySessionId, p.offerSdp),
     "conversation.record": (p: { connectionId: string; events: unknown[] }) =>

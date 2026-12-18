@@ -3,8 +3,13 @@ import { fileURLToPath } from "node:url";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import { type ConversationView, RecordedEvent } from "./contract";
-import { conversations, liveConnections, transcriptFragments } from "./schema";
+import { ConversationSettings, type ConversationView, RecordedEvent } from "./contract";
+import {
+  conversationSettings,
+  conversations,
+  liveConnections,
+  transcriptFragments,
+} from "./schema";
 import { assembleTranscript } from "./transcript-assembler";
 
 export const migrationsFolder = fileURLToPath(
@@ -12,24 +17,62 @@ export const migrationsFolder = fileURLToPath(
 );
 
 export type SecretStore = Pick<typeof Bun.secrets, "get" | "set">;
-export type LiveSessionRequest = { apiKey: string; instructions: string; offerSdp: string };
+export type LiveSessionRequest = {
+  apiKey: string;
+  instructions: string;
+  voice: ConversationSettings["voice"];
+  offerSdp: string;
+};
 export type CreateLiveSession = (
   request: LiveSessionRequest,
 ) => Promise<{ sessionId: string; answerSdp: string }>;
 
 const openAiKey = { service: "dev.kotoha.app", name: "openai-api-key" };
 
-export const chatInstructions = `You are a friendly English conversation partner for a Japanese learner of English.
-Chat freely about whatever topic the learner brings up.
-Do not correct the learner's mistakes unless they explicitly ask you to correct them.
-Speak a little slower than usual, in clear and natural English.
-The learner needs time to think: after a hesitation or a short silence, wait instead of asking another question.
-If the learner asks for an explanation in Japanese, answer briefly in Japanese, then continue in English.
-Do not delegate to other agents or tools.`;
+const instructionLines = {
+  explanation: {
+    japaneseOnRequest:
+      "If the learner asks for an explanation in Japanese, answer briefly in Japanese, then continue in English.",
+    englishOnly:
+      "Always speak English. If the learner asks for an explanation, explain in simple English.",
+  },
+  speed: {
+    slow: "Speak slowly, in clear and natural English, with short pauses between sentences.",
+    slightlySlow: "Speak a little slower than usual, in clear and natural English.",
+    natural: "Speak at a natural pace, in clear and natural English.",
+  },
+  correction: {
+    onRequest:
+      "Do not correct the learner's mistakes unless they explicitly ask you to correct them.",
+    brief:
+      "When the learner makes an important mistake, give one short hint and let them try again before giving the answer. Ignore small mistakes.",
+  },
+  responseWait: {
+    long: "The learner needs time to think: after a hesitation or a short silence, wait instead of asking another question.",
+    normal: "Reply once the learner has finished speaking.",
+  },
+} as const;
+
+// GPT-Live has no speech-speed or turn-taking option, so those settings become instructions.
+export function instructionsFor(settings: ConversationSettings) {
+  return [
+    "You are a friendly English conversation partner for a Japanese learner of English.",
+    "Chat freely about whatever topic the learner brings up.",
+    instructionLines.correction[settings.correction],
+    instructionLines.speed[settings.speed],
+    instructionLines.responseWait[settings.responseWait],
+    instructionLines.explanation[settings.explanation],
+    "Do not delegate to other agents or tools.",
+    ...(settings.customInstructions.trim()
+      ? [`The learner's own requests:\n${settings.customInstructions.trim()}`]
+      : []),
+  ].join("\n");
+}
 
 export const createOpenAiLiveSession: CreateLiveSession = async ({
   apiKey,
   instructions,
+  voice,
   offerSdp,
 }) => {
   const response = await fetch("https://api.openai.com/v1/live/sessions", {
@@ -39,6 +82,7 @@ export const createOpenAiLiveSession: CreateLiveSession = async ({
       session: {
         model: "gpt-live-1.1",
         instructions,
+        audio: { output: { voice } },
         client: { data_channel: { allowed_client_events: ["session.close"] } },
       },
       transport: { type: "webrtc", sdp: offerSdp },
@@ -66,15 +110,36 @@ export class ConversationService {
     await this.secrets.set({ ...openAiKey, value: value.trim() });
   }
 
+  getSettings(): ConversationSettings {
+    const row = this.db.select().from(conversationSettings).get();
+    return ConversationSettings.parse(row?.value ?? {});
+  }
+
+  saveSettings(input: unknown) {
+    const value = ConversationSettings.parse(input);
+    this.db
+      .insert(conversationSettings)
+      .values({ id: 1, value })
+      .onConflictDoUpdate({ target: conversationSettings.id, set: { value } })
+      .run();
+  }
+
   async connect(studySessionId: string, offerSdp: string) {
     const apiKey = await this.secrets.get(openAiKey);
     if (!apiKey) throw new Error("OpenAI API key is not configured");
-    const live = await this.createLiveSession({ apiKey, instructions: chatInstructions, offerSdp });
+    // A study keeps the settings of its first connection, so changes apply from the next study.
+    const settings = this.studySettings(studySessionId) ?? this.getSettings();
+    const live = await this.createLiveSession({
+      apiKey,
+      instructions: instructionsFor(settings),
+      voice: settings.voice,
+      offerSdp,
+    });
     const connectionId = crypto.randomUUID();
     const at = this.now().toISOString();
     this.db.transaction((tx) => {
       tx.insert(conversations)
-        .values({ id: crypto.randomUUID(), studySessionId, createdAt: at })
+        .values({ id: crypto.randomUUID(), studySessionId, createdAt: at, settings })
         .onConflictDoNothing()
         .run();
       const conversation = tx
@@ -130,9 +195,18 @@ export class ConversationService {
       .run();
   }
 
+  private studySettings(studySessionId: string) {
+    const conversation = this.db
+      .select({ settings: conversations.settings })
+      .from(conversations)
+      .where(eq(conversations.studySessionId, studySessionId))
+      .get();
+    return conversation && ConversationSettings.parse(conversation.settings ?? {});
+  }
+
   get(studySessionId: string): ConversationView | undefined {
     const conversation = this.db
-      .select({ id: conversations.id })
+      .select({ id: conversations.id, settings: conversations.settings })
       .from(conversations)
       .where(eq(conversations.studySessionId, studySessionId))
       .get();
@@ -143,7 +217,12 @@ export class ConversationService {
       .where(eq(liveConnections.conversationId, conversation.id))
       .orderBy(asc(liveConnections.connectedAt), sql`rowid`)
       .all();
-    const view: ConversationView = { id: conversation.id, connections: [], utterances: [] };
+    const view: ConversationView = {
+      id: conversation.id,
+      settings: ConversationSettings.parse(conversation.settings ?? {}),
+      connections: [],
+      utterances: [],
+    };
     for (const c of connections) {
       const fragments = this.db
         .select()
