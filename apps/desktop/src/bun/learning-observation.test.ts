@@ -222,3 +222,103 @@ test("chapter one: the hint-assisted retry on Dec 18 and the unprompted use on D
     ],
   });
 });
+
+test("one sentence with two usages rates each, while its phrase and example items share one success", async () => {
+  const sentence = "In the end, I asked my neighbor for help.";
+  const analyzer = new LookingAnalyzer((input) => ({
+    usages: [
+      { key: "ask", ...ask },
+      { key: "in the end", pattern: "in the end", meaning: "結局" },
+    ],
+    knowledge: [
+      {
+        kind: "phrase",
+        headword: "ask someone for something",
+        meaning: "人に何かを頼む",
+        examples: [sentence],
+        usageKeys: ["ask"],
+        sources: [said(input, sentence)],
+      },
+      {
+        kind: "example",
+        headword: sentence,
+        meaning: "結局、隣の人に助けを求めた",
+        examples: [],
+        usageKeys: ["ask", "in the end"],
+        sources: [said(input, sentence)],
+      },
+    ],
+    observations: [
+      { usageKey: "ask", outcome: "used", support: "none", sources: [said(input, sentence)] },
+      {
+        usageKey: "in the end",
+        outcome: "used",
+        support: "guided",
+        sources: [said(input, sentence)],
+      },
+    ],
+  }));
+  const app = open(analyzer, () => noon("2026-12-21"));
+  const study = app.study.start();
+  await talk(app, study.id, [
+    ["gpt", "So what happened in the end?"],
+    ["me", sentence],
+  ]);
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [example] = app.knowledge.search({ kind: "example" });
+  const [phrase] = app.knowledge.search({ kind: "phrase" });
+  const states = example!.usages.map((u) => [u.pattern, app.learner.state(u.id)]);
+  app.close();
+
+  expect(phrase!.usages.map((u) => u.id)).toEqual([example!.usages[0]!.id]);
+  expect(states).toMatchObject([
+    ["ask someone for something", { proficiency: "spontaneous", spontaneousUses: 1 }],
+    ["in the end", { proficiency: "guided", spontaneousUses: 0 }],
+  ]);
+});
+
+test.each([
+  ["a usage key it never defined", { observations: [{ usageKey: "nope" }] }, "nope"],
+  [
+    "a usage that doesn't exist",
+    { usages: [{ key: "ask", existingUsageId: "gone", ...ask }] },
+    "gone",
+  ],
+  ["a retry of a later observation", { observations: [{ retryOf: 0 }] }, "retries"],
+] as const)("an analysis citing %s fails and saves nothing", async (_, wrong, error) => {
+  const analyzer = new LookingAnalyzer((input) => {
+    const sources = [said(input, "I asked my neighbor for help.")];
+    return {
+      usages: "usages" in wrong ? [...wrong.usages] : [],
+      knowledge: [
+        {
+          kind: "example",
+          headword: "I asked my neighbor for help.",
+          meaning: "頼んだ",
+          examples: [],
+          sources,
+        },
+      ],
+      observations: ("observations" in wrong ? wrong.observations : []).map((o) => ({
+        // A stumble, so one saved by mistake would show up among the recent mistakes.
+        outcome: "mistaken" as const,
+        support: "none" as const,
+        sources,
+        ...o,
+      })),
+    };
+  });
+  const app = open(analyzer, () => noon("2026-12-18"));
+  const study = app.study.start();
+  await talk(app, study.id, [["me", "I asked my neighbor for help."]]);
+  const run = app.study.finish(study.id)!;
+  await app.study.idle();
+  const failed = app.study.getAnalysisRun(run.id);
+  const library = app.knowledge.search({});
+  const stumbles = app.learner.recentMistakes({ since: study.date, until: study.date });
+  app.close();
+
+  expect(failed).toMatchObject({ status: "failed", error: expect.stringContaining(error) });
+  expect([library, stumbles]).toEqual([[], []]);
+});
