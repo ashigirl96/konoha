@@ -27,7 +27,7 @@ const studyApi = {
   openNote: (sessionId: string) => rpc.request["study.openNote"]({ sessionId }),
   saveNote: (sessionId: string, text: string) => rpc.request["study.saveNote"]({ sessionId, text }),
   finish: (sessionId: string) => rpc.request["study.finish"]({ sessionId }),
-  analysisRun: (runId: string) => rpc.request["study.analysisRun"]({ runId }),
+  retry: (runId: string) => rpc.request["study.retry"]({ runId }),
 };
 
 const libraryApi = {

@@ -99,45 +99,22 @@ export class StudyService {
       .get();
     if (latest?.noteVersion === note.version) return toRun(latest);
 
-    const seen = new Set(
-      this.db
-        .select({ input: analysisRuns.input })
-        .from(analysisRuns)
-        .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
-        .where(
-          and(
-            eq(studySessions.date, date),
-            notInArray(analysisRuns.status, ["failed", "interrupted"]),
-          ),
-        )
-        .all()
-        .flatMap(({ input }) => input.noteBlocks.map(blockKey)),
-    );
-    const noteBlocks = note.blocks.filter((b) => b.text.trim() !== "" && !seen.has(blockKey(b)));
+    const covered = this.coveredBlocks(date);
+    const noteBlocks = note.blocks.filter((b) => b.text.trim() !== "" && !covered.has(blockKey(b)));
     if (noteBlocks.length === 0) return null;
 
     return this.enqueue(sessionId, note.version, { date, noteBlocks });
   }
 
-  // Analyzes a failed or interrupted run's saved input again under a new run ID.
+  // Analyzes a failed or interrupted run's saved input again under a new run ID, leaving out
+  // blocks a later finish or retry has already taken over.
   retry(runId: string): AnalysisRun {
     const run = this.runRow(runId);
-    const latest = this.db
-      .select()
-      .from(analysisRuns)
-      .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
-      .where(eq(studySessions.date, run.input.date))
-      .orderBy(desc(sql`${analysisRuns}.rowid`))
-      .get()!.analysis_runs;
-    if (latest.id !== run.id) {
-      if (latest.sessionId === run.sessionId && latest.noteVersion === run.noteVersion) {
-        return toRun(latest);
-      }
-      // A later finish on the same day already took these blocks back in.
-      throw new Error(`Analysis Run ${runId} was superseded by ${latest.id}`);
-    }
     if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
-    return this.enqueue(run.sessionId, run.noteVersion, run.input);
+    const covered = this.coveredBlocks(run.input.date);
+    const noteBlocks = run.input.noteBlocks.filter((b) => !covered.has(blockKey(b)));
+    if (noteBlocks.length === 0) return toRun(covered.get(blockKey(run.input.noteBlocks[0]!))!);
+    return this.enqueue(run.sessionId, run.noteVersion, { ...run.input, noteBlocks });
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -147,6 +124,23 @@ export class StudyService {
   // Resolves once every queued analysis has been saved or has failed.
   idle(): Promise<void> {
     return this.queue;
+  }
+
+  // The latest live run on the date that analyzes each note block, keyed by the block's ID and text.
+  private coveredBlocks(date: string) {
+    const runs = this.db
+      .select(getTableColumns(analysisRuns))
+      .from(analysisRuns)
+      .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
+      .where(
+        and(
+          eq(studySessions.date, date),
+          notInArray(analysisRuns.status, ["failed", "interrupted"]),
+        ),
+      )
+      .orderBy(sql`${analysisRuns}.rowid`)
+      .all();
+    return new Map(runs.flatMap((run) => run.input.noteBlocks.map((b) => [blockKey(b), run])));
   }
 
   private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {

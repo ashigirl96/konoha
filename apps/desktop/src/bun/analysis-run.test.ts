@@ -174,3 +174,32 @@ test("the history shows when each session ended and how its latest analysis went
   ]);
   expect(history[1]!.analysisRun!.id).toBe(run.id);
 });
+
+test("after a restart, runs queued behind the interrupted one never start and each retry analyzes its own blocks once", async () => {
+  const stuck = new GatedAnalyzer();
+  const before = bootstrap(dbPath, { analyzer: stuck });
+  const session = before.study.start();
+  before.study.saveNote(session.id, "ask him to");
+  const first = before.study.finish(session.id)!;
+  await stuck.called;
+  before.study.saveNote(session.id, "ask him to\nin the end");
+  const queued = before.study.finish(session.id)!;
+
+  const analyzer = new FixedAnalyzer();
+  const after = bootstrap(dbPath, { analyzer });
+  after.study.retry(queued.id);
+  after.study.retry(first.id);
+  await after.study.idle();
+  stuck.open();
+  await before.study.idle();
+  const library = after.knowledge.search({});
+  before.close();
+  after.close();
+
+  expect(texts(stuck.inputs)).toEqual([["ask him to"]]);
+  expect(texts(analyzer.inputs)).toEqual([["in the end"], ["ask him to"]]);
+  expect(library.map((item) => [item.headword, item.sources.length])).toEqual([
+    ["ask him to", 1],
+    ["in the end", 1],
+  ]);
+});
