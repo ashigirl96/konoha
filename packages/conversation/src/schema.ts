@@ -1,1 +1,44 @@
-export {};
+import { integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+
+export const conversations = sqliteTable("conversations", {
+  id: text("id").primaryKey(),
+  studySessionId: text("study_session_id").notNull().unique(),
+  createdAt: text("created_at").notNull(),
+  // Settings fixed at the first connection; null on rows made before settings existed, which used the defaults.
+  settings: text("settings", { mode: "json" }),
+});
+
+export const liveConnections = sqliteTable("live_connections", {
+  id: text("id").primaryKey(),
+  conversationId: text("conversation_id")
+    .notNull()
+    .references(() => conversations.id),
+  liveSessionId: text("live_session_id").notNull(),
+  connectedAt: text("connected_at").notNull(),
+  closedConfirmedAt: text("closed_confirmed_at"),
+  endedAt: text("ended_at"),
+});
+
+export const transcriptFragments = sqliteTable(
+  "transcript_fragments",
+  {
+    seq: integer("seq").primaryKey({ autoIncrement: true }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => liveConnections.id),
+    eventId: text("event_id").notNull(),
+    type: text("type", {
+      enum: ["session.input_transcript.delta", "session.output_transcript.delta"],
+    }).notNull(),
+    delta: text("delta").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+  },
+  (t) => [unique().on(t.connectionId, t.eventId)],
+);
+
+// One row: the settings the next conversation will use.
+export const conversationSettings = sqliteTable("conversation_settings", {
+  id: integer("id").primaryKey(),
+  value: text("value", { mode: "json" }).notNull(),
+});

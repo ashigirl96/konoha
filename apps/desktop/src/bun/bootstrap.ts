@@ -1,4 +1,9 @@
 import type { LearningAnalyzer } from "@kotoha/analysis/contract";
+import {
+  ConversationService,
+  type CreateLiveSession,
+  type SecretStore,
+} from "@kotoha/conversation/server";
 import { KnowledgeService } from "@kotoha/knowledge/server";
 import { NoteService } from "@kotoha/note/server";
 import { StudyService } from "@kotoha/study/server";
@@ -16,6 +21,8 @@ export function bootstrap(
     now?: () => Date;
     migrationsFolderOf?: (owner: MigrationOwner) => string;
     analyzer?: LearningAnalyzer;
+    secrets?: SecretStore;
+    createLiveSession?: CreateLiveSession;
   } = {},
 ) {
   const db = openDatabase(dbPath, options.migrationsFolderOf);
@@ -26,6 +33,12 @@ export function bootstrap(
     study: new StudyService(db, note, knowledge, analyzer, options.now),
     note,
     knowledge,
+    conversation: new ConversationService(
+      db,
+      options.secrets,
+      options.createLiveSession,
+      options.now,
+    ),
     close: () => db.$client.close(),
   };
 }

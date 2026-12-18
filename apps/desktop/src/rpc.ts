@@ -1,3 +1,8 @@
+import type {
+  ConversationSettings,
+  ConversationView,
+  RecordedEvent,
+} from "@kotoha/conversation/contract";
 import type { KnowledgeItem, KnowledgeKind } from "@kotoha/knowledge/contract";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { AnalysisRun, StudySession } from "@kotoha/study/contract";
@@ -19,6 +24,23 @@ export type AppRPC = {
         response: KnowledgeItem[];
       };
       "note.get": { params: { date: string }; response: DailyNote };
+      "conversation.hasApiKey": { params: undefined; response: boolean };
+      "conversation.setApiKey": { params: { key: string }; response: void };
+      "conversation.getSettings": { params: undefined; response: ConversationSettings };
+      "conversation.saveSettings": { params: { settings: ConversationSettings }; response: void };
+      "conversation.connect": {
+        params: { studySessionId: string; offerSdp: string };
+        response: { connectionId: string; answerSdp: string };
+      };
+      "conversation.record": {
+        params: { connectionId: string; events: RecordedEvent[] };
+        response: void;
+      };
+      "conversation.end": { params: { connectionId: string }; response: void };
+      "conversation.get": {
+        params: { studySessionId: string };
+        response: ConversationView | null;
+      };
     };
   }>;
   webview: RPCSchema;
@@ -27,7 +49,12 @@ export type AppRPC = {
 // Electrobun's default of 1000 ms is too short for disk and network work in the Host.
 export const maxRequestTime = 30_000;
 
-export function requestHandlers({ study, knowledge, note }: ReturnType<typeof bootstrap>) {
+export function requestHandlers({
+  study,
+  knowledge,
+  note,
+  conversation,
+}: ReturnType<typeof bootstrap>) {
   return {
     "study.start": () => study.start(),
     "study.history": () => study.getHistory(),
@@ -38,5 +65,18 @@ export function requestHandlers({ study, knowledge, note }: ReturnType<typeof bo
     "study.analysisRun": ({ runId }: { runId: string }) => study.getAnalysisRun(runId),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
     "note.get": ({ date }: { date: string }) => note.get(date),
+    "conversation.hasApiKey": () => conversation.hasApiKey(),
+    "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
+    "conversation.getSettings": () => conversation.getSettings(),
+    "conversation.saveSettings": ({ settings }: { settings: unknown }) =>
+      conversation.saveSettings(settings),
+    "conversation.connect": (p: { studySessionId: string; offerSdp: string }) =>
+      conversation.connect(p.studySessionId, p.offerSdp),
+    "conversation.record": (p: { connectionId: string; events: unknown[] }) =>
+      conversation.record(p.connectionId, p.events),
+    "conversation.end": ({ connectionId }: { connectionId: string }) =>
+      conversation.end(connectionId),
+    "conversation.get": ({ studySessionId }: { studySessionId: string }) =>
+      conversation.get(studySessionId) ?? null,
   };
 }
