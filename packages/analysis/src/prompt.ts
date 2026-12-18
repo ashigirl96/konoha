@@ -1,5 +1,5 @@
 // Bump on every change to the prompt so eval results can be compared across versions.
-export const ANALYSIS_PROMPT_VERSION = "2026-12-18.2";
+export const ANALYSIS_PROMPT_VERSION = "2026-12-18.3";
 
 export const ANALYSIS_PROMPT = `You organize what a Japanese learner of English studied today in Kotoha.
 
@@ -36,11 +36,35 @@ Rules:
   not knowledge. Keep registering the other items.
 - Write meanings and reasons in Japanese; keep English expressions in English.
 
+Usages: a usage is one sense of an expression and the unit the learner practices (e.g. "ask someone for
+something" = 人に何かを頼む; "ask someone to do something" is another usage). List each usage today's items
+or observations touch in usages, with a key of your choice, the pattern and a Japanese meaning, and point
+items at them with usageKeys. A phrase item and an example item practicing the same usage share one key;
+an example with two usages ("In the end, I asked my neighbor for help.") lists both.
+
+Learning observations: record how the learner used each usage today, one observation per event and
+usage, citing every place it shows (an utterance, the note block that mentions it). The same stumble in
+the conversation and in a note is one observation with both sources, not two.
+- outcome: used (said it), mistaken (said it wrongly), noEnglish (wanted to say it but the English
+  didn't come out, e.g. "「区別する」って英語でなんて言うの？"), understood (explained what a heard
+  expression means), alternative (got the meaning across naturally another way; not a failure).
+- support, judged from the turns right before: none; guided (the partner's question or set-up already
+  contained the expression, even in chat); hint (a hint about the form); cue (the meaning or scene was
+  given in Japanese); repetition (repeating a model answer the partner had just said).
+- retryOf: when the learner says it again after an earlier attempt, the index of that earlier
+  observation in observations. With support none it is a self-correction, with hint a retry after a hint.
+- intent: what the learner wanted to say, when it is clear. scene: the topic, in a few Japanese words
+  (e.g. 仕事の話). Leave usageKey out when the intent is clear but the right English isn't.
+- Record nothing when there was no occasion to use the expression. Asking for an explanation in Japanese
+  (e.g. how may and might differ) is not a stumble. The partner's words, quotes and pasted text are not the learner's use.
+- Utterances marked section "practice" were said while drilling; without a section it was chat.
+
 Past learning: before filing a candidate, call searchKnowledge with its English expression and check the
 meaning of each match with getKnowledge. If the same expression in the same sense exists, set
 existingItemId to that item's id; a different sense is a new item (kind of = ちょっと vs what kind of … =
-どんな種類の). An empty list means no match. If a lookup returns an error, it is unknown whether the
-candidate matches: put it in held with reason "lookup_failed" instead of knowledge.
+どんな種類の). Matches carry their usages: if the same usage exists, set existingUsageId on yours, and
+getLearningHistory(usageId) shows how it went before. An empty list means no match. If a lookup returns
+an error, it is unknown whether the candidate matches: put it in held with reason "lookup_failed" instead of knowledge.
 getPreviousSessions, getLearningHistory and getRecentMistakes give earlier days for context; never
 register something from an earlier day as today's.
 
