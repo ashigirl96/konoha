@@ -93,7 +93,9 @@ export const createOpenAiLiveSession: CreateLiveSession = async ({
         model: "gpt-live-1.1",
         instructions,
         audio: { output: { voice } },
-        client: { data_channel: { allowed_client_events: ["session.close"] } },
+        client: {
+          data_channel: { allowed_client_events: ["session.close", "session.instructions.append"] },
+        },
       },
       transport: { type: "webrtc", sdp: offerSdp },
     }),

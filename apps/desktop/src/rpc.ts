@@ -11,7 +11,14 @@ import type {
   UsageStatus,
 } from "@kotoha/learner/contract";
 import type { DailyNote } from "@kotoha/note/contract";
-import type { AnalysisRun, StudyHistoryEntry, StudySession } from "@kotoha/study/contract";
+import type {
+  AnalysisRun,
+  PracticePlan,
+  PracticePlanState,
+  PracticePlanText,
+  StudyHistoryEntry,
+  StudySession,
+} from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
 
 import type { bootstrap } from "./bun/bootstrap";
@@ -26,6 +33,12 @@ export type AppRPC = {
       "study.finish": { params: { sessionId: string }; response: AnalysisRun | null };
       "study.retry": { params: { runId: string }; response: AnalysisRun };
       "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
+      "study.practicePlan": { params: undefined; response: PracticePlanState };
+      "study.generatePracticePlan": { params: undefined; response: PracticePlan };
+      "study.excludeFromPracticePlan": { params: { usageId: string }; response: PracticePlan };
+      "study.editPracticePlan": { params: { text: PracticePlanText }; response: PracticePlan };
+      "study.discardPracticePlanEdit": { params: undefined; response: void };
+      "study.startPractice": { params: { sessionId: string }; response: string | null };
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
@@ -86,6 +99,14 @@ export function requestHandlers({
     "study.retry": ({ runId }: { runId: string }) => study.retry(runId),
     "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
       study.review(itemId, rating),
+    "study.practicePlan": () => study.getPracticePlan(),
+    "study.generatePracticePlan": () => study.generatePracticePlan(),
+    "study.excludeFromPracticePlan": ({ usageId }: { usageId: string }) =>
+      study.excludeFromPracticePlan(usageId),
+    "study.editPracticePlan": ({ text }: { text: PracticePlanText }) =>
+      study.editPracticePlan(text),
+    "study.discardPracticePlanEdit": () => study.discardPracticePlanEdit(),
+    "study.startPractice": ({ sessionId }: { sessionId: string }) => study.startPractice(sessionId),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
     "learner.usageHistory": ({ usageId }: { usageId: string }) => ({
       state: learner.state(usageId),

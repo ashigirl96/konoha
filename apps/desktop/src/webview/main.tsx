@@ -13,7 +13,7 @@ import type {
 } from "@kotoha/knowledge/contract";
 import { Library } from "@kotoha/knowledge/ui";
 import { PracticeBoard, type PracticeBoardApi, Review, UsageHistory } from "@kotoha/learner/ui";
-import { StudyHistory, TodayStudy } from "@kotoha/study/ui";
+import { type PracticePlanApi, PracticePlanView, StudyHistory, TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -70,6 +70,15 @@ const conversationApi: ConversationApi = {
   end: (connectionId) => rpc.request["conversation.end"]({ connectionId }),
   get: (studySessionId) => rpc.request["conversation.get"]({ studySessionId }),
   setBookmark: (utteranceId, on) => rpc.request["conversation.setBookmark"]({ utteranceId, on }),
+  startPractice: (sessionId) => rpc.request["study.startPractice"]({ sessionId }),
+};
+
+const practicePlanApi: PracticePlanApi = {
+  get: () => rpc.request["study.practicePlan"](),
+  regenerate: () => rpc.request["study.generatePracticePlan"](),
+  exclude: (usageId) => rpc.request["study.excludeFromPracticePlan"]({ usageId }),
+  edit: (text) => rpc.request["study.editPracticePlan"]({ text }),
+  discardEdit: () => rpc.request["study.discardPracticePlanEdit"](),
 };
 
 const settingsApi: SettingsApi = {
@@ -78,13 +87,14 @@ const settingsApi: SettingsApi = {
 };
 
 type Screen =
-  | { name: "today" | "library" | "practice" | "history" | "settings" }
+  | { name: "today" | "plan" | "library" | "practice" | "history" | "settings" }
   | { name: "source"; date: string; highlightId: string }
   | { name: "usage"; usage: Usage; from: "library" | "practice" }
   | { name: "review"; item: KnowledgeItem };
 
 const tabs = [
   { name: "today", label: "今日の学習" },
+  { name: "plan", label: "学習前提" },
   { name: "library", label: "ライブラリ" },
   { name: "practice", label: "練習中・定着済み" },
   { name: "history", label: "学習履歴" },
@@ -133,6 +143,17 @@ function App() {
             />
           )}
         </TodayStudy>
+      )}
+      {screen.name === "plan" && (
+        <main className="mx-auto max-w-2xl p-8">
+          <h1 className="mb-6 text-2xl font-bold">学習前提</h1>
+          <PracticePlanView
+            api={practicePlanApi}
+            onStart={() =>
+              void rpc.request["study.start"]().then(() => setScreen({ name: "today" }))
+            }
+          />
+        </main>
       )}
       {/* Stays mounted between visits so the chosen page and search survive opening a source. */}
       <main hidden={screen.name !== "library"} className="mx-auto max-w-2xl p-8">

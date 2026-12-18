@@ -7,6 +7,7 @@ import {
   isBookmarkCommand,
   liveVoices,
   type RecordedEvent,
+  switchInstructions,
 } from "./contract";
 
 export type ConversationApi = {
@@ -20,6 +21,8 @@ export type ConversationApi = {
   end(connectionId: string): Promise<void>;
   get(studySessionId: string): Promise<ConversationView | null>;
   setBookmark(utteranceId: string, on: boolean): Promise<void>;
+  // The Practice Plan's instructions for 練習に移る; null when there is nothing to practice.
+  startPractice(studySessionId: string): Promise<string | null>;
 };
 
 const statusLabel: Record<LiveCallState["status"], string> = {
@@ -47,6 +50,7 @@ export function LiveConversation({
   const [view, setView] = useState<ConversationView | null>(null);
   const [error, setError] = useState<string>();
   const [marked, setMarked] = useState(false);
+  const [noPractice, setNoPractice] = useState(false);
 
   const refresh = useCallback(
     () => api.get(studySessionId).then(setView, (e: unknown) => setError(String(e))),
@@ -90,6 +94,18 @@ export function LiveConversation({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [live, bookmark]);
+
+  const switchSection = () => {
+    if (!call) return;
+    if (state?.section === "practice") return call.switchTo("chat", switchInstructions.chat);
+    api.startPractice(studySessionId).then(
+      (plan) => {
+        setNoPractice(plan === null);
+        if (plan !== null) call.switchTo("practice", switchInstructions.practice(plan));
+      },
+      (e: unknown) => setError(String(e)),
+    );
+  };
 
   const toggleBookmark = (utteranceId: string, on: boolean) =>
     api.setBookmark(utteranceId, on).then(refresh, (e: unknown) => setError(String(e)));
@@ -149,9 +165,27 @@ export function LiveConversation({
             >
               直前の発言に印を付ける（⌘D）
             </button>
+            <button
+              type="button"
+              onClick={switchSection}
+              disabled={!live || state.switching}
+              className="rounded-lg border border-emerald-600 px-4 py-2 text-emerald-700"
+            >
+              {state.section === "practice" ? "雑談に戻る" : "練習に移る"}
+            </button>
           </>
         )}
       </div>
+      {live && state.section === "practice" && (
+        <p className="mt-2 text-sm text-emerald-700" role="status">
+          練習中（学習前提の場面を一問ずつ出してもらいます）
+        </p>
+      )}
+      {noPractice && live && state.section === "chat" && (
+        <p className="mt-2 text-sm text-gray-700" aria-live="polite">
+          練習するテーマはまだありません。このまま自由に話しましょう。
+        </p>
+      )}
       {marked && live && (
         <p className="mt-2 text-sm text-gray-700" aria-live="polite">
           直前の発言に印を付けました
@@ -251,6 +285,9 @@ export function ConversationLog({
               <span className="mr-2 font-semibold">
                 {u.speaker === "learner" ? "自分" : "GPT-Live"}
               </span>
+              {u.section === "practice" && (
+                <span className="mr-2 text-xs text-emerald-700">練習</span>
+              )}
               {u.text}
               {command && <span className="ml-2 text-xs">（印を付ける指示・整理の対象外）</span>}
               {u.possiblyIncomplete && (

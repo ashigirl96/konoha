@@ -24,6 +24,13 @@ export type Utterance = z.infer<typeof Utterance>;
 export const Section = z.enum(["chat", "practice"]);
 export type Section = z.infer<typeof Section>;
 
+// Appended on a switch, since GPT-Live's instructions cannot be replaced mid-session.
+export const switchInstructions = {
+  practice: (plan: string) =>
+    `The learner pressed 「練習に移る」. Switch to practice now, following the learner's plan below.\n${plan}`,
+  chat: "The learner pressed 「雑談に戻る」. Stop practicing and go back to free conversation. Do not bring up the practice targets.",
+};
+
 // The data-channel events the WebView forwards to the Host, plus the shortcut, which rides the same
 // ordered queue so it reaches the Host after the fragment it marks. A section starts where GPT-Live
 // acknowledged the instructions that switched it (event_id and start_ms of that acknowledgement).
