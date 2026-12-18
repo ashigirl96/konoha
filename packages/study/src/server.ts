@@ -7,6 +7,7 @@ import {
   type LearningLookup,
   type Source,
 } from "@kotoha/analysis/contract";
+import type { ConversationService } from "@kotoha/conversation/server";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { DailyNote } from "@kotoha/note/contract";
@@ -26,6 +27,7 @@ export class StudyService {
     private readonly db: BunSQLiteDatabase,
     private readonly note: NoteService,
     private readonly knowledge: KnowledgeService,
+    private readonly conversation: ConversationService,
     private readonly analyzer: LearningAnalyzer,
     private readonly now: () => Date = () => new Date(),
   ) {
@@ -76,8 +78,8 @@ export class StudyService {
       .map((session) => ({ ...session, analysisRun: latestRuns.get(session.id) ?? null }));
   }
 
-  // Fixes the note blocks added or changed since earlier runs of the day, then analyzes them in
-  // the background. Returns null when there is nothing new to analyze.
+  // Fixes the note blocks and utterances added or changed since earlier runs of the day, then
+  // analyzes them in the background. Returns null when there is nothing new to analyze.
   finish(sessionId: string): AnalysisRun | null {
     const { date } = this.session(sessionId);
     this.db
@@ -86,30 +88,50 @@ export class StudyService {
       .where(eq(studySessions.id, sessionId))
       .run();
     const note = this.note.get(date);
-    const latest = this.db
+    const utterances = (this.conversation.get(sessionId)?.utterances ?? []).map(
+      ({ id, speaker, text, possiblyIncomplete }) => ({ id, speaker, text, possiblyIncomplete }),
+    );
+    const sessionRuns = this.db
       .select()
       .from(analysisRuns)
       .where(eq(analysisRuns.sessionId, sessionId))
       .orderBy(desc(sql`${analysisRuns}.rowid`))
-      .get();
-    if (latest?.noteVersion === note.version) return toRun(latest);
+      .all();
+    const latest = sessionRuns[0];
+    const tried = new Set(sessionRuns.flatMap(({ input }) => utterancesOf(input).map(inputKey)));
+    if (latest?.noteVersion === note.version && utterances.every((u) => tried.has(inputKey(u))))
+      return toRun(latest);
 
-    const covered = this.coveredBlocks(date);
-    const noteBlocks = note.blocks.filter((b) => b.text.trim() !== "" && !covered.has(blockKey(b)));
-    if (noteBlocks.length === 0) return null;
+    const covered = this.coveredInputs(date);
+    const isNew = (b: { id: string; text: string }) =>
+      b.text.trim() !== "" && !covered.has(inputKey(b));
+    const input = {
+      date,
+      noteBlocks: note.blocks.filter(isNew),
+      utterances: utterances.filter(isNew),
+    };
+    if (input.noteBlocks.length === 0 && input.utterances.length === 0) return null;
 
-    return this.enqueue(sessionId, note.version, { date, noteBlocks });
+    return this.enqueue(sessionId, note.version, input);
   }
 
   // Analyzes a failed or interrupted run's saved input again under a new run ID, leaving out
-  // blocks a later finish or retry has already taken over.
+  // blocks and utterances a later finish or retry has already taken over.
   retry(runId: string): AnalysisRun {
     const run = this.runRow(runId);
     if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
-    const covered = this.coveredBlocks(run.input.date);
-    const noteBlocks = run.input.noteBlocks.filter((b) => !covered.has(blockKey(b)));
-    if (noteBlocks.length === 0) return toRun(covered.get(blockKey(run.input.noteBlocks[0]!))!);
-    return this.enqueue(run.sessionId, run.noteVersion, { ...run.input, noteBlocks });
+    const covered = this.coveredInputs(run.input.date);
+    const isNew = (b: { id: string; text: string }) => !covered.has(inputKey(b));
+    const input = {
+      ...run.input,
+      noteBlocks: run.input.noteBlocks.filter(isNew),
+      utterances: utterancesOf(run.input).filter(isNew),
+    };
+    if (input.noteBlocks.length === 0 && input.utterances.length === 0) {
+      const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0]!;
+      return toRun(covered.get(inputKey(first))!);
+    }
+    return this.enqueue(run.sessionId, run.noteVersion, input);
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -121,8 +143,8 @@ export class StudyService {
     return this.queue;
   }
 
-  // The latest live run on the date that analyzes each note block, keyed by the block's ID and text.
-  private coveredBlocks(date: string) {
+  // The latest live run on the date that analyzes each note block and utterance, keyed by ID and text.
+  private coveredInputs(date: string) {
     const runs = this.db
       .select(getTableColumns(analysisRuns))
       .from(analysisRuns)
@@ -135,7 +157,11 @@ export class StudyService {
       )
       .orderBy(sql`${analysisRuns}.rowid`)
       .all();
-    return new Map(runs.flatMap((run) => run.input.noteBlocks.map((b) => [blockKey(b), run])));
+    return new Map(
+      runs.flatMap((run) =>
+        [...run.input.noteBlocks, ...utterancesOf(run.input)].map((b) => [inputKey(b), run]),
+      ),
+    );
   }
 
   private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {
@@ -149,11 +175,11 @@ export class StudyService {
       error: null,
     };
     this.db.insert(analysisRuns).values(row).run();
-    this.queue = this.queue.then(() => this.analyze(row.id, row.input));
+    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input));
     return toRun(row);
   }
 
-  private async analyze(runId: string, input: AnalysisInput): Promise<void> {
+  private async analyze(runId: string, sessionId: string, input: AnalysisInput): Promise<void> {
     // Moves the run on only from the expected status, so a run another process has since marked
     // interrupted (and retried) can never land its result.
     const advance = (
@@ -172,15 +198,22 @@ export class StudyService {
       const result = AnalysisResult.parse(
         await this.analyzer.analyze(input, this.lookupFor(input.date)),
       );
+      const cutOff = new Set(input.utterances.filter((u) => u.possiblyIncomplete).map((u) => u.id));
+      // An utterance cut off by a dropped call is unfinished, not wrong.
+      const findings = result.knowledge.map((finding) =>
+        finding.sources.every((s) => s.type === "utterance" && cutOff.has(s.utteranceId))
+          ? { ...finding, correction: undefined }
+          : finding,
+      );
       this.db.transaction((tx) => {
         const { created, reappeared } = this.knowledge.record(
           tx,
-          result.knowledge.map((finding) => ({
+          findings.map((finding) => ({
             ...finding,
-            sources: finding.sources.map((s) => toKnowledgeSource(input, s)),
+            sources: finding.sources.map((s) => toKnowledgeSource(sessionId, input, s)),
           })),
         );
-        const corrections = result.knowledge.filter((f) => f.correction).length;
+        const corrections = findings.filter((f) => f.correction).length;
         const saved = advance(
           "running",
           {
@@ -238,10 +271,21 @@ export class StudyService {
 const lookbackDays = 30;
 const excerpt = { blocks: 5, chars: 200 };
 
-const blockKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
+const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
+// Runs saved before conversations were analyzed have no utterances.
+const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
 
-// The analyzer may only cite blocks it was given; anything else would lead nowhere.
-function toKnowledgeSource(input: AnalysisInput, source: Source): KnowledgeSource {
+// The analyzer may only cite what it was given; anything else would lead nowhere.
+function toKnowledgeSource(
+  sessionId: string,
+  input: AnalysisInput,
+  source: Source,
+): KnowledgeSource {
+  if (source.type === "utterance") {
+    const u = input.utterances.find((u) => u.id === source.utteranceId);
+    if (!u) throw new Error(`Analysis cited an utterance it was not given: ${source.utteranceId}`);
+    return { date: input.date, sessionId, utteranceId: u.id, excerpt: u.text };
+  }
   const block = input.noteBlocks.find((b) => b.id === source.blockId);
   if (!block) throw new Error(`Analysis cited a note block it was not given: ${source.blockId}`);
   return { date: input.date, blockId: block.id, excerpt: block.text };

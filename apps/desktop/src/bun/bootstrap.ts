@@ -36,11 +36,12 @@ export function bootstrap(
       configDir: join(dirname(dbPath), "claude"),
       claudePath: options.claudePath,
     });
+  const conversation = new ConversationService(db, secrets, options.createLiveSession, options.now);
   return {
-    study: new StudyService(db, note, knowledge, analyzer, options.now),
+    study: new StudyService(db, note, knowledge, conversation, analyzer, options.now),
     note,
     knowledge,
-    conversation: new ConversationService(db, secrets, options.createLiveSession, options.now),
+    conversation,
     close: () => db.$client.close(),
   };
 }

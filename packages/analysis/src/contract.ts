@@ -3,11 +3,23 @@ import { z } from "zod";
 export const AnalysisInput = z.object({
   date: z.iso.date(),
   noteBlocks: z.array(z.object({ id: z.string(), text: z.string() })),
+  // In the order they were said; a possibly incomplete one was cut off by a dropped call.
+  utterances: z.array(
+    z.object({
+      id: z.string(),
+      speaker: z.enum(["learner", "partner"]),
+      text: z.string(),
+      possiblyIncomplete: z.boolean(),
+    }),
+  ),
 });
 export type AnalysisInput = z.infer<typeof AnalysisInput>;
 
-// The evidence a finding rests on; only note blocks exist as inputs so far.
-export const Source = z.object({ type: z.literal("note"), blockId: z.string() });
+// The evidence a finding rests on.
+export const Source = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("note"), blockId: z.string() }),
+  z.object({ type: z.literal("utterance"), utteranceId: z.string() }),
+]);
 export type Source = z.infer<typeof Source>;
 
 export const KnowledgeKind = z.enum(["word", "phrase", "example", "distinction"]);
