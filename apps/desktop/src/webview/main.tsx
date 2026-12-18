@@ -1,5 +1,4 @@
-import type { ConversationApi } from "@kotoha/conversation/ui";
-import { LiveConversation } from "@kotoha/conversation/ui";
+import { type ConversationApi, LiveConversation } from "@kotoha/conversation/ui";
 import { TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode } from "react";
@@ -16,6 +15,8 @@ new Electroview({ rpc });
 const studyApi = {
   start: () => rpc.request["study.start"](),
   history: () => rpc.request["study.history"](),
+  openNote: (sessionId: string) => rpc.request["study.openNote"]({ sessionId }),
+  saveNote: (sessionId: string, text: string) => rpc.request["study.saveNote"]({ sessionId, text }),
 };
 
 const conversationApi: ConversationApi = {
@@ -31,7 +32,9 @@ const conversationApi: ConversationApi = {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <TodayStudy api={studyApi}>
-      {(active) => <LiveConversation studySessionId={active.id} api={conversationApi} />}
+      {(current) => (
+        <LiveConversation key={current.id} studySessionId={current.id} api={conversationApi} />
+      )}
     </TodayStudy>
   </StrictMode>,
 );

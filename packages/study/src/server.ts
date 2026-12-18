@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 
-import { desc } from "drizzle-orm";
+import type { DailyNote } from "@kotoha/note/contract";
+import type { NoteService } from "@kotoha/note/server";
+import { desc, eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import type { StudySession } from "./contract";
@@ -11,6 +13,7 @@ export const migrationsFolder = fileURLToPath(new URL("../migrations/study", imp
 export class StudyService {
   constructor(
     private readonly db: BunSQLiteDatabase,
+    private readonly note: NoteService,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -21,8 +24,23 @@ export class StudyService {
     return session;
   }
 
+  // The note page follows the session's date, so crossing midnight mid-study keeps the same page.
+  openNote(sessionId: string): DailyNote {
+    return this.note.get(this.session(sessionId).date);
+  }
+
+  saveNote(sessionId: string, text: string): DailyNote {
+    return this.note.save(this.session(sessionId).date, text);
+  }
+
   getHistory(): StudySession[] {
     return this.db.select().from(studySessions).orderBy(desc(studySessions.startedAt)).all();
+  }
+
+  private session(id: string): StudySession {
+    const session = this.db.select().from(studySessions).where(eq(studySessions.id, id)).get();
+    if (!session) throw new Error(`Unknown Study Session: ${id}`);
+    return session;
   }
 }
 

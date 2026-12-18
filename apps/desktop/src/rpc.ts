@@ -1,5 +1,6 @@
 import type { ConversationView, RecordedEvent } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
+import type { DailyNote } from "@kotoha/note/contract";
 import type { StudySession } from "@kotoha/study/contract";
 import type { StudyService } from "@kotoha/study/server";
 import type { RPCSchema } from "electrobun/rpc";
@@ -9,6 +10,8 @@ export type AppRPC = {
     requests: {
       "study.start": { params: undefined; response: StudySession };
       "study.history": { params: undefined; response: StudySession[] };
+      "study.openNote": { params: { sessionId: string }; response: DailyNote };
+      "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
       "conversation.setApiKey": { params: { key: string }; response: void };
       "conversation.connect": {
@@ -42,6 +45,9 @@ export function requestHandlers({
   return {
     "study.start": () => study.start(),
     "study.history": () => study.getHistory(),
+    "study.openNote": ({ sessionId }: { sessionId: string }) => study.openNote(sessionId),
+    "study.saveNote": ({ sessionId, text }: { sessionId: string; text: string }) =>
+      study.saveNote(sessionId, text),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
     "conversation.connect": (p: { studySessionId: string; offerSdp: string }) =>
