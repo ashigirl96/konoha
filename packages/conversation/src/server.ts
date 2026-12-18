@@ -16,6 +16,7 @@ import {
   conversationSettings,
   conversations,
   liveConnections,
+  sectionStarts,
   transcriptFragments,
 } from "./schema";
 import { assembleTranscript } from "./transcript-assembler";
@@ -92,7 +93,9 @@ export const createOpenAiLiveSession: CreateLiveSession = async ({
         model: "gpt-live-1.1",
         instructions,
         audio: { output: { voice } },
-        client: { data_channel: { allowed_client_events: ["session.close"] } },
+        client: {
+          data_channel: { allowed_client_events: ["session.close", "session.instructions.append"] },
+        },
       },
       transport: { type: "webrtc", sdp: offerSdp },
     }),
@@ -191,6 +194,13 @@ export class ConversationService {
               method: "shortcut",
               createdAt: this.now().toISOString(),
             })
+            .onConflictDoNothing()
+            .run();
+          continue;
+        }
+        if (e.type === "section.started") {
+          tx.insert(sectionStarts)
+            .values({ connectionId, eventId: e.event_id, section: e.section, startMs: e.start_ms })
             .onConflictDoNothing()
             .run();
           continue;
@@ -362,8 +372,19 @@ export class ConversationService {
         .orderBy(asc(bookmarks.createdAt), sql`rowid`)
         .all();
       const state = gapPossible ? "gapPossible" : c.endedAt ? "closed" : "live";
+      const starts = this.db
+        .select()
+        .from(sectionStarts)
+        .where(eq(sectionStarts.connectionId, c.id))
+        .orderBy(asc(sectionStarts.startMs))
+        .all();
       view.connections.push({ id: c.id, connectedAt: c.connectedAt, state });
-      view.utterances.push(...utterances);
+      view.utterances.push(
+        ...utterances.map((u) => ({
+          ...u,
+          section: starts.findLast((s) => s.startMs <= u.startMs)?.section ?? ("chat" as const),
+        })),
+      );
       view.bookmarks.push(...mergeBookmarks(utterances, marks));
     }
     return view;

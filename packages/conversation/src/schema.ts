@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import { integer, primaryKey, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
 
 export const conversations = sqliteTable("conversations", {
   id: text("id").primaryKey(),
@@ -55,3 +55,17 @@ export const bookmarks = sqliteTable("bookmarks", {
   // Kept after removal so a voice command seen again on the next record does not bring it back.
   removedAt: text("removed_at"),
 });
+
+// Where GPT-Live acknowledged a switch between chat and practice, in ms from its session's start.
+export const sectionStarts = sqliteTable(
+  "section_starts",
+  {
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => liveConnections.id),
+    eventId: text("event_id").notNull(),
+    section: text("section", { enum: ["chat", "practice"] }).notNull(),
+    startMs: integer("start_ms").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.connectionId, t.eventId] })],
+);
