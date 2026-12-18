@@ -1,0 +1,1 @@
+ALTER TABLE `knowledge_items` ADD `edited_fields` text DEFAULT '[]' NOT NULL;

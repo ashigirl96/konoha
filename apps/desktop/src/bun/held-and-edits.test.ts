@@ -232,3 +232,112 @@ test("a held re-analysis that fails keeps the fragments held, and its retry stil
   expect(retried.utterances.map((u) => u.text)).toEqual(["bank?"]);
   expect(held).toEqual([]);
 });
+
+// The phrase "kind of", filed again whenever the learner writes a line with it.
+const kindOf = (meaning: string, extra: object = {}) =>
+  new LookingAnalyzer((input, lookup) => {
+    const [known] = lookup.searchKnowledge("kind of");
+    return {
+      usages: [
+        {
+          key: "kind of",
+          pattern: "kind of",
+          meaning: "ちょっと",
+          ...(known && { existingUsageId: known.usages[0]!.id }),
+        },
+      ],
+      knowledge: input.noteBlocks.map((b) => ({
+        ...(known && { existingItemId: known.id }),
+        kind: "phrase" as const,
+        headword: "kind of",
+        meaning,
+        examples: [b.text],
+        usageKeys: ["kind of"],
+        sources: [{ type: "note" as const, blockId: b.id }],
+        ...extra,
+      })),
+      observations: input.noteBlocks.map((b) => ({
+        usageKey: "kind of",
+        outcome: "used" as const,
+        support: "none" as const,
+        sources: [{ type: "note" as const, blockId: b.id }],
+      })),
+    };
+  });
+
+test("fields the learner edited, even mid-analysis, survive re-analysis while new sources keep coming", async () => {
+  let analyzer = kindOf("ちょっと");
+  const app = open(analyzer);
+  const study = app.study.start();
+  app.study.saveNote(study.id, "It's kind of cold.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+
+  analyzer.look = async (input, lookup) => {
+    const result = await kindOf("いくらか", {
+      correction: { original: "kind of cold", corrected: "kinda cold", reason: "口語" },
+    }).look(input, lookup);
+    // The learner edits while Claude is still thinking.
+    app.knowledge.edit(item!.id, { meaning: "なんとなく、ちょっと", corrections: [] });
+    return result;
+  };
+  app.study.saveNote(study.id, "It's kind of cold.\nI'm kind of tired.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [after] = app.knowledge.search({});
+  app.close();
+
+  expect(after).toMatchObject({
+    id: item!.id,
+    meaning: "なんとなく、ちょっと",
+    corrections: [],
+    editedFields: ["meaning", "corrections"],
+  });
+  expect(after!.sources.map((s) => s.excerpt)).toEqual([
+    "It's kind of cold.",
+    "I'm kind of tired.",
+  ]);
+});
+
+test("a field set back to automatic follows the next analysis again", async () => {
+  const analyzer = kindOf("ちょっと");
+  const app = open(analyzer);
+  const study = app.study.start();
+  app.study.saveNote(study.id, "It's kind of cold.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+  app.knowledge.edit(item!.id, { meaning: "なんとなく" });
+  app.knowledge.unprotect(item!.id, "meaning");
+
+  analyzer.look = kindOf("いくらか、ちょっと").look;
+  app.study.saveNote(study.id, "It's kind of cold.\nI'm kind of tired.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [after] = app.knowledge.search({});
+  app.close();
+
+  expect(after).toMatchObject({ meaning: "いくらか、ちょっと", editedFields: [] });
+});
+
+test("changing an item's kind keeps its sources and the usage's history", async () => {
+  const app = open(kindOf("ちょっと"));
+  const study = app.study.start();
+  app.study.saveNote(study.id, "It's kind of cold.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({ kind: "phrase" });
+  const usageId = item!.usages[0]!.id;
+  const before = app.learner.history(usageId);
+
+  app.knowledge.edit(item!.id, { kind: "word" });
+  const [moved] = app.knowledge.search({ kind: "word" });
+  const phrases = app.knowledge.search({ kind: "phrase" });
+  const after = app.learner.history(usageId);
+  app.close();
+
+  expect(moved).toMatchObject({ id: item!.id, kind: "word", sources: item!.sources });
+  expect(phrases).toEqual([]);
+  expect(after).toEqual(before);
+});

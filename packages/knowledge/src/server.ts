@@ -3,7 +3,16 @@ import { fileURLToPath } from "node:url";
 import { type AnyColumn, and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { KnowledgeItem, KnowledgeKind, NewKnowledge, Usage } from "./contract";
+import {
+  type EditableField,
+  KnowledgeEdit,
+  type KnowledgeItem,
+  type KnowledgeKind,
+  type Correction,
+  type KnowledgeSource,
+  type NewKnowledge,
+  type Usage,
+} from "./contract";
 import { knowledgeItemUsages, knowledgeItems, usages } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/knowledge", import.meta.url));
@@ -37,6 +46,32 @@ export class KnowledgeService {
         this.db.select().from(knowledgeItems).where(eq(knowledgeItems.id, id)).all(),
       )[0] ?? null
     );
+  }
+
+  // Applies the learner's version of the given fields and keeps them from later analysis.
+  edit(id: string, input: unknown): KnowledgeItem {
+    const edit = KnowledgeEdit.parse(input);
+    const item = this.get(id);
+    if (!item) throw new Error(`Unknown Knowledge Item: ${id}`);
+    const fields = Object.keys(edit) as EditableField[];
+    this.db
+      .update(knowledgeItems)
+      .set({ ...edit, editedFields: [...new Set([...item.editedFields, ...fields])] })
+      .where(eq(knowledgeItems.id, id))
+      .run();
+    return this.get(id)!;
+  }
+
+  // Hands a field back to analysis; its value stays until the next analysis of the item.
+  unprotect(id: string, field: EditableField): KnowledgeItem {
+    const item = this.get(id);
+    if (!item) throw new Error(`Unknown Knowledge Item: ${id}`);
+    this.db
+      .update(knowledgeItems)
+      .set({ editedFields: item.editedFields.filter((f) => f !== field) })
+      .where(eq(knowledgeItems.id, id))
+      .run();
+    return this.get(id)!;
   }
 
   // Runs inside the caller's transaction; returns each usage's ID in the order given.
@@ -104,11 +139,20 @@ export class KnowledgeService {
         .where(eq(knowledgeItems.id, existingItemId))
         .get();
       if (!existing) throw new Error(`Unknown Knowledge Item: ${existingItemId}`);
+      // Read in this transaction, so an edit made while Claude was thinking still wins.
+      const kept = new Set(existing.editedFields);
       tx.update(knowledgeItems)
         .set({
+          kind: kept.has("kind") ? existing.kind : finding.kind,
+          meaning: kept.has("meaning") ? existing.meaning : finding.meaning,
           examples: [...new Set([...existing.examples, ...finding.examples])],
-          corrections: [...existing.corrections, ...corrections],
-          sources: [...existing.sources, ...finding.sources],
+          corrections: kept.has("corrections")
+            ? existing.corrections
+            : [
+                ...existing.corrections,
+                ...corrections.filter((c) => !existing.corrections.some(sameCorrection(c))),
+              ],
+          sources: mergeSources(existing.sources, finding.sources),
         })
         .where(eq(knowledgeItems.id, existingItemId))
         .run();
@@ -117,4 +161,17 @@ export class KnowledgeService {
     }
     return { created, reappeared };
   }
+}
+
+const sameCorrection = (a: Correction) => (b: Correction) =>
+  a.original === b.original && a.corrected === b.corrected;
+
+// A place analyzed again replaces what it read last time instead of being cited twice.
+function mergeSources(old: KnowledgeSource[], found: KnowledgeSource[]): KnowledgeSource[] {
+  const place = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
+  const latest = new Map(found.map((s) => [place(s), s]));
+  return [
+    ...old.map((s) => latest.get(place(s)) ?? s),
+    ...found.filter((s) => !old.some((o) => place(o) === place(s))),
+  ];
 }
