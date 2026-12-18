@@ -3,11 +3,12 @@ import type {
   ConversationView,
   RecordedEvent,
 } from "@kotoha/conversation/contract";
-import type { ConversationService } from "@kotoha/conversation/server";
+import type { KnowledgeItem, KnowledgeKind } from "@kotoha/knowledge/contract";
 import type { DailyNote } from "@kotoha/note/contract";
-import type { StudySession } from "@kotoha/study/contract";
-import type { StudyService } from "@kotoha/study/server";
+import type { AnalysisRun, StudySession } from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
+
+import type { bootstrap } from "./bun/bootstrap";
 
 export type AppRPC = {
   bun: RPCSchema<{
@@ -16,6 +17,13 @@ export type AppRPC = {
       "study.history": { params: undefined; response: StudySession[] };
       "study.openNote": { params: { sessionId: string }; response: DailyNote };
       "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
+      "study.finish": { params: { sessionId: string }; response: AnalysisRun | null };
+      "study.analysisRun": { params: { runId: string }; response: AnalysisRun };
+      "library.search": {
+        params: { kind: KnowledgeKind; query: string };
+        response: KnowledgeItem[];
+      };
+      "note.get": { params: { date: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
       "conversation.setApiKey": { params: { key: string }; response: void };
       "conversation.getSettings": { params: undefined; response: ConversationSettings };
@@ -43,17 +51,20 @@ export const maxRequestTime = 30_000;
 
 export function requestHandlers({
   study,
+  knowledge,
+  note,
   conversation,
-}: {
-  study: StudyService;
-  conversation: ConversationService;
-}) {
+}: ReturnType<typeof bootstrap>) {
   return {
     "study.start": () => study.start(),
     "study.history": () => study.getHistory(),
     "study.openNote": ({ sessionId }: { sessionId: string }) => study.openNote(sessionId),
     "study.saveNote": ({ sessionId, text }: { sessionId: string; text: string }) =>
       study.saveNote(sessionId, text),
+    "study.finish": ({ sessionId }: { sessionId: string }) => study.finish(sessionId),
+    "study.analysisRun": ({ runId }: { runId: string }) => study.getAnalysisRun(runId),
+    "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
+    "note.get": ({ date }: { date: string }) => note.get(date),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
     "conversation.getSettings": () => conversation.getSettings(),

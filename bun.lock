@@ -54,6 +54,14 @@
     },
     "packages/knowledge": {
       "name": "@kotoha/knowledge",
+      "dependencies": {
+        "drizzle-orm": "0.45.4",
+        "react": "^18.3.1",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/react": "^18.3.12",
+      },
     },
     "packages/learner": {
       "name": "@kotoha/learner",
@@ -72,6 +80,8 @@
     "packages/study": {
       "name": "@kotoha/study",
       "dependencies": {
+        "@kotoha/analysis": "workspace:*",
+        "@kotoha/knowledge": "workspace:*",
         "@kotoha/note": "workspace:*",
         "drizzle-orm": "0.45.4",
         "react": "^18.3.1",
