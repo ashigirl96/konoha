@@ -22,10 +22,11 @@ import type {
   DeletionImpact,
   DeletionScope,
   DeletionTarget,
+  ExternalSend,
   StudyHistoryEntry,
   StudySession,
 } from "./contract";
-import { analysisRuns, studySessions } from "./schema";
+import { analysisRuns, externalSends, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
 
@@ -241,6 +242,28 @@ export class StudyService {
     };
   }
 
+  // Called right before the data leaves, so a send that then fails is still on the record.
+  recordLiveSession(studySessionId: string) {
+    const { date } = this.session(studySessionId);
+    this.recordSend("openai", { kind: "liveSession", studySessionId, date });
+  }
+
+  private recordSend(destination: ExternalSend["destination"], scope: ExternalSend["scope"]) {
+    this.db
+      .insert(externalSends)
+      .values({ id: crypto.randomUUID(), sentAt: this.now().toISOString(), destination, scope })
+      .run();
+  }
+
+  // Newest first.
+  sends(): ExternalSend[] {
+    return this.db.select().from(externalSends).orderBy(desc(sql`rowid`)).all();
+  }
+
+  deleteSends(ids: string[]) {
+    this.db.delete(externalSends).where(inArray(externalSends.id, ids)).run();
+  }
+
   getAnalysisRun(id: string): AnalysisRun {
     return toRun(this.runRow(id));
   }
@@ -302,6 +325,14 @@ export class StudyService {
         .all().length === 1;
     if (!advance("pending", { status: "running" })) return;
     try {
+      this.recordSend("anthropic", {
+        kind: "analysis",
+        studySessionId: sessionId,
+        date: input.date,
+        noteBlocks: input.noteBlocks.length,
+        utterances: input.utterances.length,
+        bookmarks: input.bookmarks.length,
+      });
       const result = AnalysisResult.parse(
         await this.analyzer.analyze(input, this.lookupFor(input.date)),
       );

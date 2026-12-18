@@ -55,3 +55,21 @@ export type DeletionImpact = {
     noteBlocks: { date: string; blockId: string; text: string }[];
   };
 };
+
+// One request that carried the learner's data out of the device: when, to whom, and what part.
+// Only IDs and counts are kept, never the text sent or the credentials used.
+export type ExternalSend = {
+  id: string;
+  sentAt: string;
+  destination: "openai" | "anthropic";
+  scope:
+    | { kind: "liveSession"; studySessionId: string; date: string }
+    | {
+        kind: "analysis";
+        studySessionId: string;
+        date: string;
+        noteBlocks: number;
+        utterances: number;
+        bookmarks: number;
+      };
+};

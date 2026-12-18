@@ -109,6 +109,7 @@ export class ConversationService {
     private readonly secrets: SecretStore = Bun.secrets,
     private readonly createLiveSession: CreateLiveSession = createOpenAiLiveSession,
     private readonly now: () => Date = () => new Date(),
+    private readonly onSend: (studySessionId: string) => void = () => {},
   ) {}
 
   async hasApiKey() {
@@ -138,6 +139,7 @@ export class ConversationService {
     if (!apiKey) throw new Error("OpenAI API key is not configured");
     // A study keeps the settings of its first connection, so changes apply from the next study.
     const settings = this.studySettings(studySessionId) ?? this.getSettings();
+    this.onSend(studySessionId);
     const live = await this.createLiveSession({
       apiKey,
       instructions: instructionsFor(settings),
