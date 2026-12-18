@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { LiveCall, type LiveCallState } from "./browser";
 import {
@@ -32,9 +32,12 @@ const statusLabel: Record<LiveCallState["status"], string> = {
 export function LiveConversation({
   studySessionId,
   api,
+  onCall,
 }: {
   studySessionId: string;
   api: ConversationApi;
+  // Lets the app hang up before finishing, so the rest of the transcript is saved first.
+  onCall?: (call: LiveCall) => void;
 }) {
   const [keyConfigured, setKeyConfigured] = useState<boolean>();
   const [call, setCall] = useState<LiveCall>();
@@ -63,12 +66,12 @@ export function LiveConversation({
       setState,
     );
     setCall(next);
+    onCall?.(next);
     void next.start();
   };
 
   const inCall = state && ["connecting", "live", "closing"].includes(state.status);
   const gapPossible = view?.connections.some((c) => c.state === "gapPossible");
-  const connectedAt = new Map(view?.connections.map((c) => [c.id, Date.parse(c.connectedAt)]));
 
   if (keyConfigured === false)
     return (
@@ -138,23 +141,64 @@ export function LiveConversation({
           通話が途中で切れたため、文字起こしの一部が欠けている可能性があります。再接続して続けるか、そのまま学習を終えられます。
         </p>
       )}
-      <ol className="mt-4 space-y-2">
-        {view?.utterances.map((u) => (
-          <li key={u.id} className="text-sm">
-            <span className="mr-2 text-gray-500">
-              {new Date((connectedAt.get(u.connectionId) ?? 0) + u.startMs).toLocaleTimeString()}
-            </span>
-            <span className="mr-2 font-semibold">
-              {u.speaker === "learner" ? "自分" : "GPT-Live"}
-            </span>
-            {u.text}
-            {u.possiblyIncomplete && (
-              <span className="ml-2 text-xs text-amber-700">（途中で切れた可能性）</span>
-            )}
-          </li>
-        ))}
-      </ol>
+      {view && <ConversationLog view={view} />}
     </section>
+  );
+}
+
+export function ConversationLog({
+  view,
+  highlightId,
+}: {
+  view: ConversationView;
+  highlightId?: string;
+}) {
+  const highlighted = useRef<HTMLLIElement>(null);
+  useEffect(() => highlighted.current?.scrollIntoView({ block: "center" }), [highlightId]);
+  const connectedAt = new Map(view.connections.map((c) => [c.id, Date.parse(c.connectedAt)]));
+  return (
+    <ol className="mt-4 space-y-2">
+      {view.utterances.map((u) => (
+        <li
+          key={u.id}
+          ref={u.id === highlightId ? highlighted : undefined}
+          className={u.id === highlightId ? "rounded bg-yellow-100 text-sm" : "text-sm"}
+        >
+          <span className="mr-2 text-gray-500">
+            {new Date((connectedAt.get(u.connectionId) ?? 0) + u.startMs).toLocaleTimeString()}
+          </span>
+          <span className="mr-2 font-semibold">
+            {u.speaker === "learner" ? "自分" : "GPT-Live"}
+          </span>
+          {u.text}
+          {u.possiblyIncomplete && (
+            <span className="ml-2 text-xs text-amber-700">（途中で切れた可能性）</span>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// The settings a study's conversation used, as the settings screen words them.
+export function ConversationSettingsSummary({ settings }: { settings: ConversationSettings }) {
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 text-xs text-gray-600">
+      {(Object.keys(choices) as (keyof typeof choices)[]).map((key) => (
+        <Fragment key={key}>
+          <dt>{choices[key].label}</dt>
+          <dd>{(choices[key].options as Record<string, string>)[settings[key]]}</dd>
+        </Fragment>
+      ))}
+      <dt>声</dt>
+      <dd>{settings.voice}</dd>
+      {settings.customInstructions.trim() && (
+        <>
+          <dt>カスタム指示</dt>
+          <dd className="whitespace-pre-wrap">{settings.customInstructions}</dd>
+        </>
+      )}
+    </dl>
   );
 }
 
