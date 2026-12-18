@@ -14,6 +14,8 @@ new Electroview({ rpc });
 const studyApi = {
   start: () => rpc.request["study.start"](),
   history: () => rpc.request["study.history"](),
+  openNote: (sessionId: string) => rpc.request["study.openNote"]({ sessionId }),
+  saveNote: (sessionId: string, text: string) => rpc.request["study.saveNote"]({ sessionId, text }),
 };
 
 createRoot(document.getElementById("root")!).render(

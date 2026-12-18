@@ -53,18 +53,17 @@ test("each paragraph keeps its block ID while the note is edited", () => {
   const session = app.study.start();
   const ids = (text: string) => app.study.saveNote(session.id, text).blocks.map((b) => b.id);
 
-  const [ask, inTheEnd, question] = ids("ask him to\nin the end\nなぜ?");
+  const first = ids("ask him to\nin the end\nなぜ?");
   const typed = ids("ask him to help\nin the end\nなぜ?");
   const splitByEnter = ids("ask him to help\nin the end\nat the end\nなぜ?");
   const pastedAbove = ids("pasted 1\npasted 2\nask him to help\nin the end\nat the end\nなぜ?");
   const removed = ids("pasted 1\npasted 2\nask him to help\nat the end\nなぜ?");
   app.close();
 
-  expect(typed).toEqual([ask, inTheEnd, question]);
-  expect(splitByEnter).toEqual([ask, inTheEnd, expect.any(String), question]);
-  const atTheEnd = splitByEnter[2];
-  expect(pastedAbove.slice(2)).toEqual([ask, inTheEnd, atTheEnd, question]);
-  expect(removed.slice(2)).toEqual([ask, atTheEnd, question]);
+  expect(typed).toEqual(first);
+  expect(splitByEnter.toSpliced(2, 1)).toEqual(first);
+  expect(pastedAbove.slice(2)).toEqual(splitByEnter);
+  expect(removed.slice(2)).toEqual(splitByEnter.toSpliced(1, 1));
   expect(new Set(pastedAbove).size).toBe(6);
 });
 
