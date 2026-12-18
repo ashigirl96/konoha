@@ -20,3 +20,24 @@ export const Utterance = z.object({
   possiblyIncomplete: z.boolean(),
 });
 export type Utterance = z.infer<typeof Utterance>;
+
+// The only data-channel events the WebView forwards to the Host.
+export const RecordedEvent = z.discriminatedUnion("type", [
+  TranscriptDelta,
+  z.object({ type: z.literal("session.closed") }),
+]);
+export type RecordedEvent = z.infer<typeof RecordedEvent>;
+
+export const LiveConnection = z.object({
+  id: z.string(),
+  connectedAt: z.iso.datetime(),
+  state: z.enum(["live", "closed", "gapPossible"]),
+});
+export type LiveConnection = z.infer<typeof LiveConnection>;
+
+export const ConversationView = z.object({
+  id: z.string(),
+  connections: z.array(LiveConnection),
+  utterances: z.array(Utterance),
+});
+export type ConversationView = z.infer<typeof ConversationView>;
