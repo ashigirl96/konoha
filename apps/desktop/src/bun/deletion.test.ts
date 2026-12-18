@@ -160,7 +160,11 @@ test("deleting a note offers to delete the same sentence left in review items an
             headword: "I asked my neighbor for help.",
             meaning: "隣の人に助けを求めた",
             examples: [],
-            correction: { original: mistake, corrected: "I asked my neighbor for help.", reason: "" },
+            correction: {
+              original: mistake,
+              corrected: "I asked my neighbor for help.",
+              reason: "",
+            },
             sources: [wrote(input, mistake)],
           },
         ]

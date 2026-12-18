@@ -8,7 +8,8 @@ import {
 import type { KnowledgeKind, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
 import { Library } from "@kotoha/knowledge/ui";
 import { UsageHistory } from "@kotoha/learner/ui";
-import { StudyHistory, TodayStudy } from "@kotoha/study/ui";
+import type { DeletionScope, DeletionTarget } from "@kotoha/study/contract";
+import { SendHistory, StudyHistory, TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -41,10 +42,20 @@ const historyApi = {
   history: () => rpc.request["study.history"](),
   note: (date: string) => rpc.request["note.get"]({ date }),
   conversation: (studySessionId: string) => rpc.request["conversation.get"]({ studySessionId }),
+  deletionImpact: (target: DeletionTarget) => rpc.request["study.deletionImpact"]({ target }),
+  delete: (target: DeletionTarget, scope: DeletionScope) =>
+    rpc.request["study.delete"]({ target, scope }),
+};
+
+const sendHistoryApi = {
+  sends: () => rpc.request["study.sends"](),
+  delete: (ids: string[]) => rpc.request["study.deleteSends"]({ ids }),
 };
 
 const libraryApi = {
   search: (kind: KnowledgeKind, query: string) => rpc.request["library.search"]({ kind, query }),
+  deletionImpact: (itemId: string) => rpc.request["library.deletionImpact"]({ itemId }),
+  delete: (itemId: string) => rpc.request["library.delete"]({ itemId }),
 };
 
 const usageHistoryApi = {
@@ -171,6 +182,8 @@ function App() {
         <main className="mx-auto max-w-2xl p-8">
           <h1 className="text-2xl font-bold">英会話の設定</h1>
           <ConversationSettingsForm api={settingsApi} />
+          <h2 className="mt-8 mb-2 text-xl font-bold">送信履歴</h2>
+          <SendHistory api={sendHistoryApi} />
         </main>
       )}
     </>

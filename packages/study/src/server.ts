@@ -257,7 +257,11 @@ export class StudyService {
 
   // Newest first.
   sends(): ExternalSend[] {
-    return this.db.select().from(externalSends).orderBy(desc(sql`rowid`)).all();
+    return this.db
+      .select()
+      .from(externalSends)
+      .orderBy(desc(sql`rowid`))
+      .all();
   }
 
   deleteSends(ids: string[]) {

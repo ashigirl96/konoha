@@ -94,10 +94,7 @@ export class KnowledgeService {
       if (kept.length === item.sources.length) continue;
       sources += item.sources.length - kept.length;
       items++;
-      tx.update(knowledgeItems)
-        .set({ sources: kept })
-        .where(eq(knowledgeItems.id, item.id))
-        .run();
+      tx.update(knowledgeItems).set({ sources: kept }).where(eq(knowledgeItems.id, item.id)).run();
     }
     return { sources, items };
   }
@@ -130,9 +127,11 @@ export class KnowledgeService {
       .from(knowledgeItems)
       .all()
       .filter((i) =>
-        [i.headword, ...i.examples, ...i.corrections.flatMap((c) => [c.original, c.corrected])].some(
-          same,
-        ),
+        [
+          i.headword,
+          ...i.examples,
+          ...i.corrections.flatMap((c) => [c.original, c.corrected]),
+        ].some(same),
       )
       .map(({ id, headword }) => ({ id, headword }));
   }
@@ -190,4 +189,6 @@ export class KnowledgeService {
 
 const idOf = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
 const matchOf = (i: { kind: KnowledgeKind; headword: string }) =>
-  new Bun.CryptoHasher("sha256").update(`${i.kind}\n${i.headword.trim().toLowerCase()}`).digest("hex");
+  new Bun.CryptoHasher("sha256")
+    .update(`${i.kind}\n${i.headword.trim().toLowerCase()}`)
+    .digest("hex");
