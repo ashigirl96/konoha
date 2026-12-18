@@ -1,0 +1,14 @@
+{
+  "name": "@kotoha/desktop",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@kotoha/analysis": "workspace:*",
+    "@kotoha/conversation": "workspace:*",
+    "@kotoha/knowledge": "workspace:*",
+    "@kotoha/learner": "workspace:*",
+    "@kotoha/note": "workspace:*",
+    "@kotoha/study": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  }
+}
