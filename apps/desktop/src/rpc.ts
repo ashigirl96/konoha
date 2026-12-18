@@ -3,7 +3,14 @@ import type {
   ConversationView,
   RecordedEvent,
 } from "@kotoha/conversation/contract";
-import type { KnowledgeItem, KnowledgeKind, Usage } from "@kotoha/knowledge/contract";
+import {
+  Correction,
+  EditableField,
+  type KnowledgeEdit,
+  type KnowledgeItem,
+  type KnowledgeKind,
+  type Usage,
+} from "@kotoha/knowledge/contract";
 import type {
   LabeledObservation,
   LearnerState,
@@ -25,6 +32,17 @@ export type AppRPC = {
       "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
       "study.finish": { params: { sessionId: string }; response: AnalysisRun | null };
       "study.retry": { params: { runId: string }; response: AnalysisRun };
+      "study.reanalyzeHeld": { params: { sessionId: string }; response: AnalysisRun | null };
+      "study.retractCorrection": {
+        params: { itemId: string; correction: Correction };
+        response: void;
+      };
+      "library.edit": { params: { id: string; edit: KnowledgeEdit }; response: KnowledgeItem };
+      "library.unprotect": {
+        params: { id: string; field: EditableField };
+        response: KnowledgeItem;
+      };
+      "learner.retract": { params: { observationId: string }; response: void };
       "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
@@ -84,6 +102,14 @@ export function requestHandlers({
       study.saveNote(sessionId, text),
     "study.finish": ({ sessionId }: { sessionId: string }) => study.finish(sessionId),
     "study.retry": ({ runId }: { runId: string }) => study.retry(runId),
+    "study.reanalyzeHeld": ({ sessionId }: { sessionId: string }) => study.reanalyzeHeld(sessionId),
+    "study.retractCorrection": (p: { itemId: string; correction: unknown }) =>
+      study.retractCorrection(p.itemId, Correction.parse(p.correction)),
+    "library.edit": ({ id, edit }: { id: string; edit: unknown }) => knowledge.edit(id, edit),
+    "library.unprotect": ({ id, field }: { id: string; field: unknown }) =>
+      knowledge.unprotect(id, EditableField.parse(field)),
+    "learner.retract": ({ observationId }: { observationId: string }) =>
+      learner.retract(observationId),
     "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
       study.review(itemId, rating),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
@@ -115,7 +141,9 @@ export function requestHandlers({
       conversation.end(connectionId),
     "conversation.get": ({ studySessionId }: { studySessionId: string }) =>
       conversation.get(studySessionId) ?? null,
-    "conversation.setBookmark": ({ utteranceId, on }: { utteranceId: string; on: boolean }) =>
-      conversation.setBookmark(utteranceId, on),
+    // Through study, so a line already analyzed is reviewed again around its new star.
+    "conversation.setBookmark": ({ utteranceId, on }: { utteranceId: string; on: boolean }) => {
+      study.setBookmark(utteranceId, on);
+    },
   };
 }

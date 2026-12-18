@@ -1,9 +1,26 @@
 import { useEffect, useState } from "react";
 
-import type { KnowledgeItem, KnowledgeKind, KnowledgeSource, Usage } from "./contract";
+import type {
+  Correction,
+  EditableField,
+  KnowledgeEdit,
+  KnowledgeItem,
+  KnowledgeKind,
+  KnowledgeSource,
+  Usage,
+} from "./contract";
 
 export type LibraryApi = {
   search(kind: KnowledgeKind, query: string): Promise<KnowledgeItem[]>;
+  edit(id: string, edit: KnowledgeEdit): Promise<KnowledgeItem>;
+  unprotect(id: string, field: EditableField): Promise<KnowledgeItem>;
+  retractCorrection(itemId: string, correction: Correction): Promise<void>;
+};
+
+const fieldLabel: Record<EditableField, string> = {
+  kind: "種類",
+  meaning: "意味",
+  corrections: "訂正",
 };
 
 const pages: { kind: KnowledgeKind; label: string }[] = [
@@ -28,6 +45,8 @@ export function Library({
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<KnowledgeItem[]>();
   const [error, setError] = useState<string>();
+  const [editing, setEditing] = useState<string>();
+  const [changes, setChanges] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -38,7 +57,16 @@ export function Library({
     return () => {
       current = false;
     };
-  }, [api, kind, query]);
+  }, [api, kind, query, changes]);
+
+  const change = (done: Promise<unknown>) =>
+    done.then(
+      () => {
+        setEditing(undefined);
+        setChanges((n) => n + 1);
+      },
+      (e: unknown) => setError(String(e)),
+    );
 
   return (
     <section>
@@ -78,16 +106,52 @@ export function Library({
                 復習する
               </button>
             </div>
-            <p className="text-sm text-gray-700">{item.meaning}</p>
-            {item.examples.map((ex) => (
-              <p key={ex} className="text-sm text-gray-600 italic">
-                {ex}
-              </p>
-            ))}
-            {item.corrections.map((c) => (
-              <p key={`${c.original}→${c.corrected}`} className="mt-1 text-sm">
-                <s className="text-gray-500">{c.original}</s> → {c.corrected}
-                <span className="text-gray-600">（{c.reason}）</span>
+            {editing === item.id ? (
+              <ItemEditor
+                item={item}
+                onSave={(edit) => change(api.edit(item.id, edit))}
+                onCancel={() => setEditing(undefined)}
+              />
+            ) : (
+              <>
+                <p className="text-sm text-gray-700">{item.meaning}</p>
+                {item.examples.map((ex) => (
+                  <p key={ex} className="text-sm text-gray-600 italic">
+                    {ex}
+                  </p>
+                ))}
+                {item.corrections.map((c) => (
+                  <p key={`${c.original}→${c.corrected}`} className="mt-1 text-sm">
+                    <s className="text-gray-500">{c.original}</s> → {c.corrected}
+                    <span className="text-gray-600">（{c.reason}）</span>
+                    <button
+                      type="button"
+                      onClick={() => change(api.retractCorrection(item.id, c))}
+                      className="ml-2 text-xs text-red-700 hover:underline"
+                    >
+                      訂正を取り消す
+                    </button>
+                  </p>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setEditing(item.id)}
+                  className="mt-1 mr-2 text-xs text-indigo-700 hover:underline"
+                >
+                  種類・意味・訂正を直す
+                </button>
+              </>
+            )}
+            {item.editedFields.map((f) => (
+              <p key={f} className="text-xs text-gray-600">
+                {fieldLabel[f]}は本人の修正を保っています
+                <button
+                  type="button"
+                  onClick={() => change(api.unprotect(item.id, f))}
+                  className="ml-2 text-indigo-700 hover:underline"
+                >
+                  自動更新に戻す
+                </button>
               </p>
             ))}
             {item.usages.map((u) => (
@@ -117,5 +181,85 @@ export function Library({
         ))}
       </ul>
     </section>
+  );
+}
+
+// Sends only the fields that changed, since each one sent is kept from later analysis.
+function ItemEditor({
+  item,
+  onSave,
+  onCancel,
+}: {
+  item: KnowledgeItem;
+  onSave(edit: KnowledgeEdit): void;
+  onCancel(): void;
+}) {
+  const [kind, setKind] = useState(item.kind);
+  const [meaning, setMeaning] = useState(item.meaning);
+  const [corrections, setCorrections] = useState(item.corrections);
+  const setCorrection = (i: number, patch: Partial<Correction>) =>
+    setCorrections((all) => all.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+
+  const save = () =>
+    onSave({
+      ...(kind !== item.kind && { kind }),
+      ...(meaning.trim() !== item.meaning && { meaning }),
+      ...(JSON.stringify(corrections) !== JSON.stringify(item.corrections) && { corrections }),
+    });
+
+  return (
+    <form
+      className="mt-2 space-y-2 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <label className="block">
+        種類
+        <select
+          value={kind}
+          onChange={(e) => setKind(e.target.value as KnowledgeKind)}
+          className="ml-2 rounded border border-gray-300 p-1"
+        >
+          {pages.map((p) => (
+            <option key={p.kind} value={p.kind}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="block">
+        意味
+        <input
+          value={meaning}
+          onChange={(e) => setMeaning(e.target.value)}
+          className="mt-1 w-full rounded border border-gray-300 p-1"
+        />
+      </label>
+      {corrections.map((c, i) => (
+        <fieldset key={c.original} className="rounded border border-gray-200 p-2">
+          <legend className="text-gray-500">訂正: {c.original}</legend>
+          <input
+            aria-label="直した形"
+            value={c.corrected}
+            onChange={(e) => setCorrection(i, { corrected: e.target.value })}
+            className="w-full rounded border border-gray-300 p-1"
+          />
+          <input
+            aria-label="理由"
+            value={c.reason}
+            onChange={(e) => setCorrection(i, { reason: e.target.value })}
+            className="mt-1 w-full rounded border border-gray-300 p-1"
+          />
+        </fieldset>
+      ))}
+      <button type="submit" className="rounded bg-indigo-600 px-3 py-1 text-white">
+        保存
+      </button>
+      <button type="button" onClick={onCancel} className="ml-2 text-gray-600">
+        やめる
+      </button>
+    </form>
   );
 }

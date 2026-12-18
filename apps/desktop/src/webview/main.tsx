@@ -5,14 +5,15 @@ import {
   LiveConversation,
   type SettingsApi,
 } from "@kotoha/conversation/ui";
-import type {
-  KnowledgeItem,
-  KnowledgeKind,
-  KnowledgeSource,
-  Usage,
-} from "@kotoha/knowledge/contract";
-import { Library } from "@kotoha/knowledge/ui";
-import { PracticeBoard, type PracticeBoardApi, Review, UsageHistory } from "@kotoha/learner/ui";
+import type { KnowledgeItem, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
+import { Library, type LibraryApi } from "@kotoha/knowledge/ui";
+import {
+  PracticeBoard,
+  type PracticeBoardApi,
+  Review,
+  UsageHistory,
+  type UsageHistoryApi,
+} from "@kotoha/learner/ui";
 import { StudyHistory, TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
@@ -40,6 +41,7 @@ const studyApi = {
     return rpc.request["study.finish"]({ sessionId });
   },
   retry: (runId: string) => rpc.request["study.retry"]({ runId }),
+  reanalyzeHeld: (sessionId: string) => rpc.request["study.reanalyzeHeld"]({ sessionId }),
 };
 
 const historyApi = {
@@ -48,12 +50,17 @@ const historyApi = {
   conversation: (studySessionId: string) => rpc.request["conversation.get"]({ studySessionId }),
 };
 
-const libraryApi = {
-  search: (kind: KnowledgeKind, query: string) => rpc.request["library.search"]({ kind, query }),
+const libraryApi: LibraryApi = {
+  search: (kind, query) => rpc.request["library.search"]({ kind, query }),
+  edit: (id, edit) => rpc.request["library.edit"]({ id, edit }),
+  unprotect: (id, field) => rpc.request["library.unprotect"]({ id, field }),
+  retractCorrection: (itemId, correction) =>
+    rpc.request["study.retractCorrection"]({ itemId, correction }),
 };
 
-const usageHistoryApi = {
-  history: (usageId: string) => rpc.request["learner.usageHistory"]({ usageId }),
+const usageHistoryApi: UsageHistoryApi = {
+  history: (usageId) => rpc.request["learner.usageHistory"]({ usageId }),
+  retract: (observationId) => rpc.request["learner.retract"]({ observationId }),
 };
 
 const practiceApi: PracticeBoardApi = {
