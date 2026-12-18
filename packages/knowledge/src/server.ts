@@ -10,7 +10,7 @@ import type {
   NewKnowledge,
   Usage,
 } from "./contract";
-import { knowledgeItemUsages, knowledgeItems, usages } from "./schema";
+import { deletedKnowledgeItems, knowledgeItemUsages, knowledgeItems, usages } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/knowledge", import.meta.url));
 
@@ -102,8 +102,23 @@ export class KnowledgeService {
     return { sources, items };
   }
 
+  itemDeletionImpact(id: string): { sources: number; usages: number } {
+    const item = this.get(id);
+    if (!item) throw new Error(`Unknown Knowledge Item: ${id}`);
+    return { sources: item.sources.length, usages: item.usages.length };
+  }
+
+  deleteItem(id: string) {
+    this.db.transaction((tx) => this.delete(tx, [id]));
+  }
+
   // Runs inside the caller's transaction. Usages stay, since other items may share them.
   delete(tx: BunSQLiteDatabase, ids: string[]) {
+    const items = tx.select().from(knowledgeItems).where(inArray(knowledgeItems.id, ids)).all();
+    if (items.length === 0) return;
+    tx.insert(deletedKnowledgeItems)
+      .values(items.map((i) => ({ id: i.id, match: matchOf(i), sourceIds: i.sources.map(idOf) })))
+      .run();
     tx.delete(knowledgeItemUsages).where(inArray(knowledgeItemUsages.itemId, ids)).run();
     tx.delete(knowledgeItems).where(inArray(knowledgeItems.id, ids)).run();
   }
@@ -126,7 +141,15 @@ export class KnowledgeService {
   record(tx: BunSQLiteDatabase, findings: NewKnowledge[]): { created: number; reappeared: number } {
     let created = 0;
     let reappeared = 0;
-    for (const { existingItemId, correction, usageIds, ...finding } of findings) {
+    const deleted = tx.select().from(deletedKnowledgeItems).all();
+    for (const { existingItemId, correction, usageIds, ...found } of findings) {
+      // A deleted item is not added to, nor recreated from the evidence it had.
+      if (deleted.some((d) => d.id === existingItemId)) continue;
+      const usedUp = new Set(
+        deleted.filter((d) => d.match === matchOf(found)).flatMap((d) => d.sourceIds),
+      );
+      const finding = { ...found, sources: found.sources.filter((s) => !usedUp.has(idOf(s))) };
+      if (finding.sources.length === 0) continue;
       const corrections = correction ? [correction] : [];
       const link = (itemId: string) =>
         usageIds.length > 0 &&
@@ -164,3 +187,7 @@ export class KnowledgeService {
     return { created, reappeared };
   }
 }
+
+const idOf = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
+const matchOf = (i: { kind: KnowledgeKind; headword: string }) =>
+  new Bun.CryptoHasher("sha256").update(`${i.kind}\n${i.headword.trim().toLowerCase()}`).digest("hex");

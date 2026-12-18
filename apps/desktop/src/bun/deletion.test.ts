@@ -248,3 +248,93 @@ test("an analysis running while its conversation is deleted saves nothing that r
   ]);
   expect(history.map((o) => [o.label, o.sources.length])).toEqual([["誤った形で言った", 1]]);
 });
+
+test("deleting a review item unlinks only the item; its usage, conversation, note and history stay", async () => {
+  const { app, session } = await studied(new ScriptedAnalyzer(analyzed));
+  const [item] = app.knowledge.search({ query: "ask someone" });
+
+  const impact = app.knowledge.itemDeletionImpact(item!.id);
+  app.knowledge.deleteItem(item!.id);
+  const library = app.knowledge.search({}).map((i) => i.headword);
+  const history = app.learner.history(item!.usages[0]!.id);
+  const utterances = app.conversation.get(session.id)!.utterances.length;
+  const note = app.note.get(session.date).blocks.map((b) => b.text);
+  app.close();
+
+  expect(impact).toEqual({ sources: 2, usages: 1 });
+  expect(library).toEqual(["distinguish"]);
+  expect(history.map((o) => o.label)).toEqual(["誤った形で言った", "ヒントで言い直せた"]);
+  expect(utterances).toBe(4);
+  expect(note).toEqual([mistake]);
+});
+
+const example = (input: AnalysisInput, text: string, existingItemId?: string): AnalysisResult => ({
+  knowledge: [
+    {
+      existingItemId,
+      kind: "example",
+      headword: "I asked my neighbor for help.",
+      meaning: "隣の人に助けを求めた",
+      examples: [],
+      sources: [wrote(input, text)],
+    },
+  ],
+});
+
+test("a deleted item does not come back when its source is analyzed again, but a new source brings it back", async () => {
+  const analyzer = new ScriptedAnalyzer((input) => example(input, input.noteBlocks[0]!.text));
+  const app = open(analyzer);
+  now = new Date("2026-12-16T03:00:00Z");
+  const dec16 = app.study.start();
+  app.study.saveNote(dec16.id, mistake);
+  app.study.finish(dec16.id);
+  await app.study.idle();
+  app.knowledge.deleteItem(app.knowledge.search({})[0]!.id);
+
+  app.study.saveNote(dec16.id, "I asked to my neighbor for help!");
+  const again = app.study.finish(dec16.id)!;
+  await app.study.idle();
+  const afterReanalysis = app.knowledge.search({});
+  now = new Date("2026-12-18T03:00:00Z");
+  const dec18 = app.study.start();
+  app.study.saveNote(dec18.id, mistake);
+  app.study.finish(dec18.id);
+  await app.study.idle();
+  const afterNewSource = app.knowledge.search({});
+  const reanalyzed = app.study.getAnalysisRun(again.id);
+  app.close();
+
+  expect(analyzer.inputs[1]!.noteBlocks[0]!.id).toBe(analyzer.inputs[0]!.noteBlocks[0]!.id);
+  expect(reanalyzed).toMatchObject({ status: "succeeded", summary: { newItems: 0 } });
+  expect(afterReanalysis).toEqual([]);
+  expect(afterNewSource.map((i) => i.sources.map((s) => s.date))).toEqual([["2026-12-18"]]);
+});
+
+test("an analysis running while an item is deleted does not add to it or recreate it", async () => {
+  const analyzer = new ScriptedAnalyzer((input) => example(input, mistake));
+  const app = open(analyzer);
+  const session = app.study.start();
+  app.study.saveNote(session.id, mistake);
+  app.study.finish(session.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  analyzer.result = async (input) => {
+    await released;
+    return example(input, "I asked my friend for advice.", item!.id);
+  };
+  app.study.saveNote(session.id, `${mistake}\nI asked my friend for advice.`);
+  const run = app.study.finish(session.id)!;
+  await Bun.sleep(0);
+
+  app.knowledge.deleteItem(item!.id);
+  release();
+  await app.study.idle();
+  const finished = app.study.getAnalysisRun(run.id);
+  const library = app.knowledge.search({});
+  app.close();
+
+  expect(finished.status).toBe("succeeded");
+  expect(library).toEqual([]);
+});
