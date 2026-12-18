@@ -29,15 +29,16 @@ import {
 } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type {
-  AnalysisRun,
-  DeletionImpact,
-  DeletionScope,
-  DeletionTarget,
-  ExternalSend,
-  HeldFragment,
-  StudyHistoryEntry,
-  StudySession,
+import {
+  type AnalysisRun,
+  type DeletionImpact,
+  type DeletionScope,
+  type DeletionTarget,
+  type ExternalSend,
+  type HeldFragment,
+  type StudyHistoryEntry,
+  type StudySession,
+  UsageSplit,
 } from "./contract";
 import {
   analysisRuns,
@@ -291,6 +292,35 @@ export class StudyService {
         .values({ fromUsageId: into, intoUsageId: from })
         .onConflictDoNothing()
         .run();
+    });
+  }
+
+  // Moves the chosen items and history to a new usage; history tied to both is held rather than
+  // counted twice, and analysis never merges the two again.
+  splitUsage(
+    from: string,
+    input: unknown,
+  ): { usage: Usage; heldObservations: number; heldReviews: number } {
+    const { pattern, meaning, itemIds, observationIds } = UsageSplit.parse(input);
+    if (this.knowledge.usages([from]).length === 0) throw new Error(`Unknown Usage: ${from}`);
+    return this.db.transaction((tx) => {
+      const [into] = this.knowledge.recordUsages(tx, [{ pattern, meaning }]) as [string];
+      const moved = this.knowledge.moveItems(tx, from, into, itemIds).itemIds;
+      const movedPlaces = new Set(
+        this.knowledge
+          .linkedTo(into)
+          .flatMap((i) => i.sources)
+          .map(sourceId),
+      );
+      const stayed = new Set(this.knowledge.linkedTo(from).map((i) => i.id));
+      const held = this.learner.splitUsage(tx, from, into, {
+        observationIds,
+        tiedToBoth: (o) => o.sources.some((s) => movedPlaces.has(sourceId(s))),
+        usageOfReview: (itemId) =>
+          moved.includes(itemId) ? into : stayed.has(itemId) ? from : null,
+      });
+      tx.insert(usageSplits).values({ fromUsageId: from, intoUsageId: into }).run();
+      return { usage: { id: into, pattern, meaning }, ...held };
     });
   }
 
@@ -581,7 +611,8 @@ export class StudyService {
             sources: cite(finding.sources),
           }))
           .filter((f) => f.sources.length > 0);
-        const { created, reappeared } = this.knowledge.record(tx, filed);
+        const apart = this.apart(tx);
+        const { created, reappeared } = this.knowledge.record(tx, filed, apart);
         const { hintRetries, noEnglish } = this.learner.record(
           tx,
           observations.map(({ usageKey, intent, scene, sources, ...o }) => {
@@ -600,6 +631,7 @@ export class StudyService {
             };
           }),
           new Set([...input.noteBlocks, ...input.utterances].map((b) => b.id)),
+          apart,
         );
         if (reanalyzes.length > 0)
           tx.update(heldFragments)

@@ -46,6 +46,15 @@ export const StudyHistoryEntry = StudySession.extend({
 });
 export type StudyHistoryEntry = z.infer<typeof StudyHistoryEntry>;
 
+// A new usage made from the chosen items and history of one that mixed two senses.
+export const UsageSplit = z.object({
+  pattern: z.string().trim().min(1),
+  meaning: z.string().trim().min(1),
+  itemIds: z.array(z.string()),
+  observationIds: z.array(z.string()),
+});
+export type UsageSplit = z.infer<typeof UsageSplit>;
+
 // A whole conversation of one study, or the whole note of one day.
 export type DeletionTarget =
   | { type: "conversation"; sessionId: string }

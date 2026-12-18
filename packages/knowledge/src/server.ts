@@ -249,7 +249,12 @@ export class KnowledgeService {
   }
 
   // Runs inside the caller's transaction so knowledge lands together with the rest of the analysis.
-  record(tx: BunSQLiteDatabase, findings: NewKnowledge[]): { created: number; reappeared: number } {
+  // An item is never linked to a usage the learner pulled apart from one it is linked to.
+  record(
+    tx: BunSQLiteDatabase,
+    findings: NewKnowledge[],
+    apart: (a: string, b: string) => boolean = () => false,
+  ): { created: number; reappeared: number } {
     let created = 0;
     let reappeared = 0;
     const deleted = tx.select().from(deletedKnowledgeItems).all();
@@ -262,13 +267,19 @@ export class KnowledgeService {
       const finding = { ...found, sources: found.sources.filter((s) => !usedUp.has(idOf(s))) };
       if (finding.sources.length === 0) continue;
       const corrections = correction ? [correction] : [];
-      const link = (itemId: string) =>
-        usageIds.length > 0 &&
-        tx
-          .insert(knowledgeItemUsages)
-          .values(usageIds.map((usageId) => ({ itemId, usageId })))
-          .onConflictDoNothing()
-          .run();
+      const link = (itemId: string) => {
+        const linked = tx
+          .select({ usageId: knowledgeItemUsages.usageId })
+          .from(knowledgeItemUsages)
+          .where(eq(knowledgeItemUsages.itemId, itemId))
+          .all();
+        const wanted = usageIds.filter((u) => !linked.some((l) => apart(u, l.usageId)));
+        if (wanted.length > 0)
+          tx.insert(knowledgeItemUsages)
+            .values(wanted.map((usageId) => ({ itemId, usageId })))
+            .onConflictDoNothing()
+            .run();
+      };
       if (existingItemId === undefined) {
         const id = crypto.randomUUID();
         tx.insert(knowledgeItems)

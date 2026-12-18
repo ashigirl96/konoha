@@ -33,11 +33,13 @@ export class LearnerService {
 
   // Runs inside the caller's transaction so observations land together with the rest of the analysis.
   // The places analyzed are judged anew: an earlier observation of the same usage and outcome at one
-  // of them is updated in place (staying retracted if it was), and the rest lose those places.
+  // of them is updated in place (staying retracted if it was), and the rest lose those places. One the
+  // learner moved to a usage pulled apart from the one found keeps the learner's usage.
   record(
     tx: BunSQLiteDatabase,
     found: NewObservation[],
     analyzed: ReadonlySet<string>,
+    apart: (a: string, b: string) => boolean = () => false,
   ): { hintRetries: number; noEnglish: number } {
     const earlier = tx
       .select()
@@ -48,7 +50,8 @@ export class LearnerService {
       const places = new Set(sources.map(placeOf));
       const i = earlier.findIndex(
         (o) =>
-          o.usageId === usageId &&
+          (o.usageId === usageId ||
+            (o.usageId !== null && usageId !== null && apart(o.usageId, usageId))) &&
           o.outcome === outcome &&
           o.sources.some((s) => places.has(placeOf(s))),
       );
@@ -61,6 +64,7 @@ export class LearnerService {
       const before = matched[i];
       return {
         ...o,
+        usageId: before ? before.usageId : o.usageId,
         id: ids[i]!,
         retryOfId: retryOf === undefined ? null : ids[retryOf]!,
         // Evidence from places not analyzed this time stays.
@@ -243,6 +247,47 @@ export class LearnerService {
         .onConflictDoNothing()
         .run();
     this.refill(tx);
+  }
+
+  // Runs inside the caller's transaction: moves the chosen history to `into` and holds what is tied to
+  // both, so nothing is counted for both. A review follows the item it was made on.
+  splitUsage(
+    tx: BunSQLiteDatabase,
+    from: string,
+    into: string,
+    {
+      observationIds,
+      tiedToBoth,
+      usageOfReview,
+    }: {
+      observationIds: string[];
+      tiedToBoth: (o: LearningObservation) => boolean;
+      // `from`, `into`, or null when the item is no longer there to tell.
+      usageOfReview: (itemId: string) => string | null;
+    },
+  ): { heldObservations: number; heldReviews: number } {
+    const history = this.live(eq(learningObservations.usageId, from), tx).all();
+    const chosen = new Set(observationIds);
+    this.moveObservations(
+      tx,
+      history.filter((o) => chosen.has(o.id)).map((o) => o.id),
+      into,
+    );
+    const held = history.filter((o) => !chosen.has(o.id) && tiedToBoth(o)).map((o) => o.id);
+    this.moveObservations(tx, held, null);
+    let heldReviews = 0;
+    for (const { id, itemId, usageIds } of tx.select().from(selfAssessments).all()) {
+      const usage = usageIds.includes(from) ? usageOfReview(itemId) : from;
+      if (usage === from) continue;
+      if (usage === null) heldReviews++;
+      this.setReviewUsages(
+        tx,
+        id,
+        usageIds.flatMap((u) => (u !== from ? [u] : usage === null ? [] : [usage])),
+      );
+    }
+    this.refill(tx);
+    return { heldObservations: held.length, heldReviews };
   }
 
   private moveObservations(tx: BunSQLiteDatabase, ids: string[], usageId: string | null) {

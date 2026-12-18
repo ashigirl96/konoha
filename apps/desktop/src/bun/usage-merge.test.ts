@@ -128,3 +128,58 @@ test("analysis merges two usages it finds are one, and the learner can undo it w
   expect(app.study.usageParts(forId).merges).toEqual([]);
   app.close();
 });
+
+test("the learner splits chosen examples and events off a usage; history tied to both is held, and analysis does not put them back", async () => {
+  const { app, day } = open();
+  // Analysis wrongly filed both sentences under one usage; the learner also stumbled using "to".
+  await day("2026-12-18", [forHelp, toHelp], (input) => ({
+    usages: [{ key: "ask", ...forSomething }],
+    knowledge: [example(input, forHelp, "ask"), example(input, toHelp, "ask")],
+    observations: [
+      stumble(input, forHelp, "ask"),
+      stumble(input, toHelp, "ask"),
+      { usageKey: "ask", outcome: "understood", support: "none", sources: [block(input, toHelp)] },
+    ],
+  }));
+  const askId = itemOf(app, forHelp).usages[0]!.id;
+  const toItem = itemOf(app, toHelp);
+  app.study.review(toItem.id, "again");
+  const [toStumble] = app.learner
+    .history(askId)
+    .filter((o) => o.outcome === "mistaken" && o.sources.some((s) => s.excerpt === toHelp));
+
+  const split = app.study.splitUsage(askId, {
+    ...toDo,
+    itemIds: [toItem.id],
+    observationIds: [toStumble!.id],
+  });
+
+  expect(split).toMatchObject({ usage: toDo, heldObservations: 1, heldReviews: 0 });
+  const toId = split.usage.id;
+  expect(itemOf(app, toHelp).usages.map((u) => u.id)).toEqual([toId]);
+  expect(itemOf(app, forHelp).usages.map((u) => u.id)).toEqual([askId]);
+  expect(app.learner.history(toId).map((o) => o.id)).toEqual([toStumble!.id]);
+  expect(app.learner.history(askId).map((o) => o.sources[0]!.excerpt)).toEqual([forHelp]);
+  expect(app.learner.state(toId).selfAssessment).toBe("again");
+  expect(app.learner.state(askId).selfAssessment).toBeNull();
+  expect(
+    app.learner
+      .board()
+      .map((s) => s.usageId)
+      .toSorted(),
+  ).toEqual([askId, toId].toSorted());
+
+  // The learner fixes a typo in the note, so analysis reads the sentence again and files it as before.
+  const fixed = "I asked him to help!";
+  await day("2026-12-18", [forHelp, fixed], (input) => ({
+    usages: [{ key: "ask", existingUsageId: askId, mergeUsageIds: [toId], ...forSomething }],
+    knowledge: [{ ...example(input, fixed, "ask"), headword: toHelp, existingItemId: toItem.id }],
+    observations: [stumble(input, fixed, "ask")],
+  }));
+
+  expect(itemOf(app, toHelp).usages.map((u) => u.id)).toEqual([toId]);
+  expect(app.learner.history(toId).map((o) => o.id)).toEqual([toStumble!.id]);
+  expect(app.learner.history(askId).map((o) => o.sources[0]!.excerpt)).toEqual([forHelp]);
+  expect(app.study.usageParts(askId).merges).toEqual([]);
+  app.close();
+});
