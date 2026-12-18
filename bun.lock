@@ -52,10 +52,19 @@
     },
     "packages/note": {
       "name": "@kotoha/note",
+      "dependencies": {
+        "drizzle-orm": "0.45.4",
+        "react": "^18.3.1",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/react": "^18.3.12",
+      },
     },
     "packages/study": {
       "name": "@kotoha/study",
       "dependencies": {
+        "@kotoha/note": "workspace:*",
         "drizzle-orm": "0.45.4",
         "react": "^18.3.1",
         "zod": "^4.6.7",
