@@ -7,6 +7,7 @@ export const studySessions = sqliteTable("study_sessions", {
   id: text("id").primaryKey(),
   date: text("date").notNull(),
   startedAt: text("started_at").notNull(),
+  endedAt: text("ended_at"),
 });
 
 export const analysisRuns = sqliteTable("analysis_runs", {
