@@ -1,0 +1,6 @@
+{
+  "name": "@kotoha/analysis",
+  "private": true,
+  "type": "module",
+  "exports": {}
+}

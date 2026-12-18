@@ -1,0 +1,9 @@
+{
+  "name": "@kotoha/conversation",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./src/server.ts",
+    "./schema": "./src/schema.ts"
+  }
+}
