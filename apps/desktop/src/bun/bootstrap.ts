@@ -1,4 +1,7 @@
+import { dirname, join } from "node:path";
+
 import type { LearningAnalyzer } from "@kotoha/analysis/contract";
+import { ClaudeAnalyzer } from "@kotoha/analysis/server";
 import {
   ConversationService,
   type CreateLiveSession,
@@ -10,11 +13,6 @@ import { StudyService } from "@kotoha/study/server";
 
 import { type MigrationOwner, openDatabase } from "./database";
 
-// shortcut: every analysis fails until the Claude-backed analyzer lands; pass it from main.ts then.
-const unavailableAnalyzer: LearningAnalyzer = {
-  analyze: () => Promise.reject(new Error("LearningAnalyzer is not available yet")),
-};
-
 export function bootstrap(
   dbPath: string,
   options: {
@@ -22,19 +20,23 @@ export function bootstrap(
     migrationsFolderOf?: (owner: MigrationOwner) => string;
     analyzer?: LearningAnalyzer;
     secrets?: SecretStore;
+    // The packaged app ships its own claude binary; elsewhere the SDK finds the installed one.
+    claudePath?: string;
     createLiveSession?: CreateLiveSession;
   } = {},
 ) {
   const db = openDatabase(dbPath, options.migrationsFolderOf);
   const note = new NoteService(db);
   const knowledge = new KnowledgeService(db);
-  const analyzer = options.analyzer ?? unavailableAnalyzer;
-  const conversation = new ConversationService(
-    db,
-    options.secrets,
-    options.createLiveSession,
-    options.now,
-  );
+  const secrets = options.secrets ?? Bun.secrets;
+  const analyzer =
+    options.analyzer ??
+    new ClaudeAnalyzer({
+      secrets,
+      configDir: join(dirname(dbPath), "claude"),
+      claudePath: options.claudePath,
+    });
+  const conversation = new ConversationService(db, secrets, options.createLiveSession, options.now);
   return {
     study: new StudyService(db, note, knowledge, conversation, analyzer, options.now),
     note,
