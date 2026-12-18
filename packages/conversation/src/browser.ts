@@ -67,6 +67,8 @@ export class LiveCall {
   private mic?: MediaStream;
   private connectionId?: string;
   private finishing?: Promise<void>;
+  private lastFragment?: string;
+  private bookmarkPending = false;
 
   constructor(
     private readonly api: LiveCallApi,
@@ -117,6 +119,20 @@ export class LiveCall {
     this.update({ muted });
   }
 
+  // Marks the fragment heard last, so a press mid-utterance lands on that utterance once it is whole.
+  bookmark() {
+    if (!this.lastFragment) {
+      this.bookmarkPending = true;
+      return;
+    }
+    this.bookmarkPending = false;
+    this.outbox.push({
+      type: "bookmark.shortcut",
+      id: crypto.randomUUID(),
+      event_id: this.lastFragment,
+    });
+  }
+
   async hangUp() {
     if (this.state.status !== "live") return this.finish("ended");
     this.update({ status: "closing" });
@@ -131,9 +147,15 @@ export class LiveCall {
 
   private receive(event: { type: string }) {
     if (event.type === "session.started") this.update({ status: "live" });
-    const recorded = RecordedEvent.safeParse(event);
-    if (recorded.success) this.outbox.push(recorded.data);
     if (event.type === "session.closed") this.closed.resolve();
+    const recorded = RecordedEvent.safeParse(event);
+    // Bookmarks come only from this app, never from the server.
+    if (!recorded.success || recorded.data.type === "bookmark.shortcut") return;
+    this.outbox.push(recorded.data);
+    if (recorded.data.type !== "session.closed") {
+      this.lastFragment = recorded.data.event_id;
+      if (this.bookmarkPending) this.bookmark();
+    }
   }
 
   private finish(status: "ended" | "lost") {

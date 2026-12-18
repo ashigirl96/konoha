@@ -4,6 +4,7 @@ import { LiveCall, type LiveCallState } from "./browser";
 import {
   type ConversationSettings,
   type ConversationView,
+  isBookmarkCommand,
   liveVoices,
   type RecordedEvent,
 } from "./contract";
@@ -18,6 +19,7 @@ export type ConversationApi = {
   record(connectionId: string, events: RecordedEvent[]): Promise<void>;
   end(connectionId: string): Promise<void>;
   get(studySessionId: string): Promise<ConversationView | null>;
+  setBookmark(utteranceId: string, on: boolean): Promise<void>;
 };
 
 const statusLabel: Record<LiveCallState["status"], string> = {
@@ -44,6 +46,7 @@ export function LiveConversation({
   const [state, setState] = useState<LiveCallState>();
   const [view, setView] = useState<ConversationView | null>(null);
   const [error, setError] = useState<string>();
+  const [marked, setMarked] = useState(false);
 
   const refresh = useCallback(
     () => api.get(studySessionId).then(setView, (e: unknown) => setError(String(e))),
@@ -71,6 +74,25 @@ export function LiveConversation({
   };
 
   const inCall = state && ["connecting", "live", "closing"].includes(state.status);
+  const live = state?.status === "live";
+
+  const bookmark = useCallback(() => {
+    call?.bookmark();
+    setMarked(true);
+  }, [call]);
+  useEffect(() => {
+    if (!live) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.key.toLowerCase() !== "d") return;
+      e.preventDefault();
+      bookmark();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [live, bookmark]);
+
+  const toggleBookmark = (utteranceId: string, on: boolean) =>
+    api.setBookmark(utteranceId, on).then(refresh, (e: unknown) => setError(String(e)));
   const gapPossible = view?.connections.some((c) => c.state === "gapPossible");
 
   if (keyConfigured === false)
@@ -119,9 +141,22 @@ export function LiveConversation({
             >
               通話を終える
             </button>
+            <button
+              type="button"
+              onClick={bookmark}
+              disabled={!live}
+              className="rounded-lg border px-4 py-2"
+            >
+              直前の発言に印を付ける（⌘D）
+            </button>
           </>
         )}
       </div>
+      {marked && live && (
+        <p className="mt-2 text-sm text-gray-700" aria-live="polite">
+          直前の発言に印を付けました
+        </p>
+      )}
       {state && (
         <p className="mt-3 text-sm text-gray-700" role="status">
           接続: {statusLabel[state.status]} ／ マイク:{" "}
@@ -141,7 +176,7 @@ export function LiveConversation({
           通話が途中で切れたため、文字起こしの一部が欠けている可能性があります。再接続して続けるか、そのまま学習を終えられます。
         </p>
       )}
-      {view && <ConversationLog view={view} />}
+      {view && <ConversationLog view={view} onToggleBookmark={toggleBookmark} />}
     </section>
   );
 }
@@ -149,34 +184,83 @@ export function LiveConversation({
 export function ConversationLog({
   view,
   highlightId,
+  onToggleBookmark,
 }: {
   view: ConversationView;
   highlightId?: string;
+  // Without it the stars are shown but cannot be changed.
+  onToggleBookmark?: (utteranceId: string, on: boolean) => void;
 }) {
+  const [jumpedTo, setJumpedTo] = useState<string>();
+  const focused = jumpedTo ?? highlightId;
   const highlighted = useRef<HTMLLIElement>(null);
-  useEffect(() => highlighted.current?.scrollIntoView({ block: "center" }), [highlightId]);
+  useEffect(() => highlighted.current?.scrollIntoView({ block: "center" }), [focused]);
   const connectedAt = new Map(view.connections.map((c) => [c.id, Date.parse(c.connectedAt)]));
+  const marked = new Set(view.bookmarks.map((b) => b.utteranceId));
+  const textOf = new Map(view.utterances.map((u) => [u.id, u.text]));
   return (
-    <ol className="mt-4 space-y-2">
-      {view.utterances.map((u) => (
-        <li
-          key={u.id}
-          ref={u.id === highlightId ? highlighted : undefined}
-          className={u.id === highlightId ? "rounded bg-yellow-100 text-sm" : "text-sm"}
-        >
-          <span className="mr-2 text-gray-500">
-            {new Date((connectedAt.get(u.connectionId) ?? 0) + u.startMs).toLocaleTimeString()}
-          </span>
-          <span className="mr-2 font-semibold">
-            {u.speaker === "learner" ? "自分" : "GPT-Live"}
-          </span>
-          {u.text}
-          {u.possiblyIncomplete && (
-            <span className="ml-2 text-xs text-amber-700">（途中で切れた可能性）</span>
-          )}
-        </li>
-      ))}
-    </ol>
+    <>
+      {view.bookmarks.length > 0 && (
+        <nav className="mt-4 text-sm" aria-label="印を付けた発言">
+          <p className="text-gray-600">印を付けた発言</p>
+          <ul className="mt-1 space-y-1">
+            {view.bookmarks.map((b) => (
+              <li key={b.id}>
+                <button
+                  type="button"
+                  onClick={() => setJumpedTo(b.utteranceId)}
+                  className="text-left text-indigo-700 hover:underline"
+                >
+                  ★ {textOf.get(b.utteranceId)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+      <ol className="mt-4 space-y-2">
+        {view.utterances.map((u) => {
+          const on = marked.has(u.id);
+          const command = isBookmarkCommand(u);
+          return (
+            <li
+              key={u.id}
+              ref={u.id === focused ? highlighted : undefined}
+              className={`text-sm ${u.id === focused ? "rounded bg-yellow-100" : ""} ${command ? "text-gray-400" : ""}`}
+            >
+              {onToggleBookmark && !command ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleBookmark(u.id, !on)}
+                  aria-pressed={on}
+                  aria-label="印を付ける"
+                  className={`mr-2 ${on ? "text-amber-500" : "text-gray-300 hover:text-gray-500"}`}
+                >
+                  {on ? "★" : "☆"}
+                </button>
+              ) : (
+                on && (
+                  <span className="mr-2 text-amber-500" role="img" aria-label="印あり">
+                    ★
+                  </span>
+                )
+              )}
+              <span className="mr-2 text-gray-500">
+                {new Date((connectedAt.get(u.connectionId) ?? 0) + u.startMs).toLocaleTimeString()}
+              </span>
+              <span className="mr-2 font-semibold">
+                {u.speaker === "learner" ? "自分" : "GPT-Live"}
+              </span>
+              {u.text}
+              {command && <span className="ml-2 text-xs">（印を付ける指示・整理の対象外）</span>}
+              {u.possiblyIncomplete && (
+                <span className="ml-2 text-xs text-amber-700">（途中で切れた可能性）</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </>
   );
 }
 

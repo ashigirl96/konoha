@@ -97,7 +97,12 @@ export class StudyService {
     const conversation = this.conversation.get(sessionId);
     const utterances = (conversation?.utterances ?? [])
       .filter((u) => !isBookmarkCommand(u))
-      .map(({ id, speaker, text, possiblyIncomplete }) => ({ id, speaker, text, possiblyIncomplete }));
+      .map(({ id, speaker, text, possiblyIncomplete }) => ({
+        id,
+        speaker,
+        text,
+        possiblyIncomplete,
+      }));
     const sessionRuns = this.db
       .select()
       .from(analysisRuns)
