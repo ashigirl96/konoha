@@ -241,3 +241,24 @@ test("the completion summary counts new and reappearing items and corrections, k
   ]);
   expect(note.blocks.map((b) => b.text).join("\n")).toBe(chapterOneNote);
 });
+
+test("an analysis citing a block it was not given fails without saving any of its items", async () => {
+  const analyzer = new FixedAnalyzer((input) => ({
+    knowledge: [
+      ...chapterOneResult(input).knowledge,
+      { ...chapterOneResult(input).knowledge[0]!, sources: [{ type: "note", blockId: "made-up" }] },
+    ],
+  }));
+  const app = bootstrap(join(dir, "kotoha.sqlite"), { analyzer });
+  const session = app.study.start();
+  app.study.saveNote(session.id, chapterOneNote);
+  const run = app.study.finish(session.id)!;
+  await app.study.idle();
+  const failed = app.study.getAnalysisRun(run.id);
+  const library = app.knowledge.search({});
+  app.close();
+
+  expect(failed.status).toBe("failed");
+  expect(failed.error).toContain("made-up");
+  expect(library).toEqual([]);
+});
