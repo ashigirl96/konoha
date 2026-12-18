@@ -3,7 +3,13 @@ import { fileURLToPath } from "node:url";
 import { type AnyColumn, and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { KnowledgeItem, KnowledgeKind, NewKnowledge, Usage } from "./contract";
+import type {
+  KnowledgeItem,
+  KnowledgeKind,
+  KnowledgeSource,
+  NewKnowledge,
+  Usage,
+} from "./contract";
 import { knowledgeItemUsages, knowledgeItems, usages } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/knowledge", import.meta.url));
@@ -74,6 +80,46 @@ export class KnowledgeService {
       ...row,
       usages: (usagesOf.get(row.id) ?? []).map((l): Usage => l.usage),
     }));
+  }
+
+  // Runs inside the caller's transaction; items stay in the library with whatever evidence is left.
+  forgetSources(
+    tx: BunSQLiteDatabase,
+    gone: (s: KnowledgeSource) => boolean,
+  ): { sources: number; items: number } {
+    let sources = 0;
+    let items = 0;
+    for (const item of tx.select().from(knowledgeItems).all()) {
+      const kept = item.sources.filter((s) => !gone(s));
+      if (kept.length === item.sources.length) continue;
+      sources += item.sources.length - kept.length;
+      items++;
+      tx.update(knowledgeItems)
+        .set({ sources: kept })
+        .where(eq(knowledgeItems.id, item.id))
+        .run();
+    }
+    return { sources, items };
+  }
+
+  // Runs inside the caller's transaction. Usages stay, since other items may share them.
+  delete(tx: BunSQLiteDatabase, ids: string[]) {
+    tx.delete(knowledgeItemUsages).where(inArray(knowledgeItemUsages.itemId, ids)).run();
+    tx.delete(knowledgeItems).where(inArray(knowledgeItems.id, ids)).run();
+  }
+
+  // Items whose headword, examples or corrections read the same as one of the sentences.
+  withSameText(same: (text: string) => boolean): { id: string; headword: string }[] {
+    return this.db
+      .select()
+      .from(knowledgeItems)
+      .all()
+      .filter((i) =>
+        [i.headword, ...i.examples, ...i.corrections.flatMap((c) => [c.original, c.corrected])].some(
+          same,
+        ),
+      )
+      .map(({ id, headword }) => ({ id, headword }));
   }
 
   // Runs inside the caller's transaction so knowledge lands together with the rest of the analysis.

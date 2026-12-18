@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 
+import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
@@ -15,6 +16,9 @@ import {
 import { learningObservations } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/learner", import.meta.url));
+
+// An observation whose evidence was all deleted keeps its row, so retries of it keep their label.
+const counted = sql`json_array_length(${learningObservations.sources}) > 0`;
 
 export class LearnerService {
   constructor(private readonly db: BunSQLiteDatabase) {}
@@ -37,11 +41,31 @@ export class LearnerService {
     };
   }
 
+  // Runs inside the caller's transaction; an observation left with no evidence stops counting.
+  forgetSources(
+    tx: BunSQLiteDatabase,
+    gone: (s: KnowledgeSource) => boolean,
+  ): { sources: number; observations: number; excluded: number } {
+    const result = { sources: 0, observations: 0, excluded: 0 };
+    for (const o of tx.select().from(learningObservations).all()) {
+      const kept = o.sources.filter((s) => !gone(s));
+      if (kept.length === o.sources.length) continue;
+      result.sources += o.sources.length - kept.length;
+      result.observations++;
+      if (kept.length === 0) result.excluded++;
+      tx.update(learningObservations)
+        .set(kept.length > 0 ? { sources: kept } : { sources: [], intent: null, scene: null })
+        .where(eq(learningObservations.id, o.id))
+        .run();
+    }
+    return result;
+  }
+
   history(usageId: string): LabeledObservation[] {
     return this.db
       .select()
       .from(learningObservations)
-      .where(eq(learningObservations.usageId, usageId))
+      .where(and(eq(learningObservations.usageId, usageId), counted))
       .orderBy(learningObservations.date, sql`rowid`)
       .all()
       .map((o) => ({ ...o, label: labelOf(o) }));
@@ -56,6 +80,7 @@ export class LearnerService {
     const inRange = and(
       gte(learningObservations.date, since),
       lte(learningObservations.date, until),
+      counted,
     );
     const rows = this.db
       .select()

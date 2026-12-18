@@ -285,6 +285,28 @@ export class ConversationService {
       .run();
   }
 
+  // Runs inside the caller's transaction: the transcript, bookmarks and connections all go.
+  delete(tx: BunSQLiteDatabase, studySessionId: string) {
+    const conversation = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.studySessionId, studySessionId))
+      .get();
+    if (!conversation) return;
+    const connectionIds = tx
+      .select({ id: liveConnections.id })
+      .from(liveConnections)
+      .where(eq(liveConnections.conversationId, conversation.id))
+      .all()
+      .map((c) => c.id);
+    tx.delete(bookmarks).where(inArray(bookmarks.connectionId, connectionIds)).run();
+    tx.delete(transcriptFragments)
+      .where(inArray(transcriptFragments.connectionId, connectionIds))
+      .run();
+    tx.delete(liveConnections).where(eq(liveConnections.conversationId, conversation.id)).run();
+    tx.delete(conversations).where(eq(conversations.id, conversation.id)).run();
+  }
+
   private connection(id: string) {
     return this.db.select().from(liveConnections).where(eq(liveConnections.id, id)).get();
   }

@@ -17,7 +17,14 @@ import type { NoteService } from "@kotoha/note/server";
 import { and, desc, eq, getTableColumns, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
+import type {
+  AnalysisRun,
+  DeletionImpact,
+  DeletionScope,
+  DeletionTarget,
+  StudyHistoryEntry,
+  StudySession,
+} from "./contract";
 import { analysisRuns, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
@@ -146,10 +153,92 @@ export class StudyService {
       bookmarks: (run.input.bookmarks ?? []).filter((b) => kept.has(b.utteranceId)),
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) {
-      const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0]!;
+      const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0];
+      // Everything it held has been deleted.
+      if (!first) return toRun(run);
       return toRun(covered.get(inputKey(first))!);
     }
     return this.enqueue(run.sessionId, run.noteVersion, input);
+  }
+
+  // What delete would remove, worked out by deleting inside a transaction that is rolled back.
+  deletionImpact(target: DeletionTarget, scope: DeletionScope = noExtras): DeletionImpact {
+    const dryRun = new Error("dry run");
+    let impact: DeletionImpact | undefined;
+    try {
+      this.db.transaction((tx) => {
+        impact = this.remove(tx, target, scope);
+        throw dryRun;
+      });
+    } catch (e) {
+      if (e !== dryRun) throw e;
+    }
+    return impact!;
+  }
+
+  delete(target: DeletionTarget, scope: DeletionScope = noExtras): DeletionImpact {
+    return this.db.transaction((tx) => this.remove(tx, target, scope));
+  }
+
+  private remove(
+    tx: BunSQLiteDatabase,
+    target: DeletionTarget,
+    scope: DeletionScope,
+  ): DeletionImpact {
+    const runs = tx.select().from(analysisRuns).all();
+    const extraBlocks = new Set(scope.noteBlocks.map((b) => b.blockId));
+    const sessionGone = (sessionId: string) =>
+      target.type === "conversation" && sessionId === target.sessionId;
+    const blockGone = (date: string, blockId: string) =>
+      (target.type === "note" && date === target.date) || extraBlocks.has(blockId);
+    const gone = (s: KnowledgeSource) =>
+      "utteranceId" in s ? sessionGone(s.sessionId) : blockGone(s.date, s.blockId);
+
+    const deletedTexts =
+      target.type === "conversation"
+        ? [
+            ...(this.conversation.get(target.sessionId)?.utterances ?? []),
+            ...runs.filter((r) => sessionGone(r.sessionId)).flatMap((r) => utterancesOf(r.input)),
+          ]
+        : [
+            ...this.note.get(target.date).blocks,
+            ...runs.flatMap((r) => r.input.noteBlocks.filter((b) => blockGone(r.input.date, b.id))),
+          ];
+    const texts = new Set(deletedTexts.map((t) => normalize(t.text)).filter((t) => t !== ""));
+    const same = (text: string) => texts.has(normalize(text));
+    const sameText = {
+      items: this.knowledge.withSameText(same),
+      noteBlocks: this.note
+        .blocksWithSameText(same)
+        .filter((b) => target.type !== "note" || b.date !== target.date),
+    };
+
+    this.knowledge.delete(tx, scope.itemIds);
+    const items = this.knowledge.forgetSources(tx, gone);
+    const history = this.learner.forgetSources(tx, gone);
+    // The saved analysis input is the last copy; retries and running analyses read it back.
+    for (const run of runs) {
+      const said = !sessionGone(run.sessionId);
+      const input = {
+        ...run.input,
+        noteBlocks: run.input.noteBlocks.filter((b) => !blockGone(run.input.date, b.id)),
+        utterances: said ? utterancesOf(run.input) : [],
+        bookmarks: said ? (run.input.bookmarks ?? []) : [],
+      };
+      tx.update(analysisRuns).set({ input }).where(eq(analysisRuns.id, run.id)).run();
+    }
+    if (target.type === "conversation") this.conversation.delete(tx, target.sessionId);
+    else this.note.removeBlocks(tx, target.date);
+    for (const [date, blocks] of Map.groupBy(scope.noteBlocks, (b) => b.date))
+      this.note.removeBlocks(tx, date, new Set(blocks.map((b) => b.blockId)));
+
+    return {
+      sources: items.sources + history.sources,
+      items: items.items,
+      observations: history.observations,
+      excludedObservations: history.excluded,
+      sameText,
+    };
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -223,37 +312,47 @@ export class StudyService {
           ? { ...finding, correction: undefined }
           : finding,
       );
-      const cite = (sources: Source[]) =>
-        sources.map((s) => toKnowledgeSource(sessionId, input, s));
       this.db.transaction((tx) => {
+        // Read back inside the transaction: whatever was deleted meanwhile is gone from it.
+        const left = this.runRow(runId, tx).input;
+        const kept = new Set([...left.noteBlocks, ...utterancesOf(left)].map((b) => b.id));
+        const cite = (sources: Source[]) =>
+          sources
+            .map((s) => toKnowledgeSource(sessionId, input, s))
+            .filter((s) => kept.has("blockId" in s ? s.blockId : s.utteranceId));
         const usageIds = this.knowledge.recordUsages(tx, result.usages);
         const usageOf = (key: string) => {
           const i = result.usages.findIndex((u) => u.key === key);
           if (i < 0) throw new Error(`Analysis referred to a usage it did not define: ${key}`);
           return usageIds[i]!;
         };
-        const { created, reappeared } = this.knowledge.record(
-          tx,
-          findings.map(({ usageKeys, ...finding }) => ({
+        const filed = findings
+          .map(({ usageKeys, ...finding }) => ({
             ...finding,
             usageIds: usageKeys.map(usageOf),
             sources: cite(finding.sources),
-          })),
-        );
+          }))
+          .filter((f) => f.sources.length > 0);
+        const { created, reappeared } = this.knowledge.record(tx, filed);
         const { hintRetries, noEnglish } = this.learner.record(
           tx,
-          result.observations.map(({ usageKey, intent, scene, sources, ...o }) => ({
-            ...o,
-            date: input.date,
-            sessionId,
-            usageId: usageKey === undefined ? null : usageOf(usageKey),
-            section: sectionOf(input, sources),
-            intent: intent ?? null,
-            scene: scene ?? null,
-            sources: withBookmarks(input, cite(sources)),
-          })),
+          result.observations.map(({ usageKey, intent, scene, sources, ...o }) => {
+            const cited = withBookmarks(input, cite(sources));
+            // Kept without evidence rather than dropped, so later retries still point at it.
+            const evidenced = cited.length > 0;
+            return {
+              ...o,
+              date: input.date,
+              sessionId,
+              usageId: usageKey === undefined ? null : usageOf(usageKey),
+              section: sectionOf(input, sources),
+              intent: evidenced ? (intent ?? null) : null,
+              scene: evidenced ? (scene ?? null) : null,
+              sources: cited,
+            };
+          }),
         );
-        const corrections = findings.filter((f) => f.correction).length;
+        const corrections = filed.filter((f) => f.correction).length;
         const saved = advance(
           "running",
           {
@@ -275,8 +374,8 @@ export class StudyService {
     }
   }
 
-  private runRow(id: string) {
-    const row = this.db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
+  private runRow(id: string, db = this.db) {
+    const row = db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
     if (!row) throw new Error(`Unknown Analysis Run: ${id}`);
     return row;
   }
@@ -315,6 +414,8 @@ export class StudyService {
 }
 
 const lookbackDays = 30;
+const noExtras: DeletionScope = { itemIds: [], noteBlocks: [] };
+const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
 const excerpt = { blocks: 5, chars: 200 };
 
 const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
