@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import type { Options, query as sdkQuery, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -47,7 +50,7 @@ function fakeClaude(play: (session: Session) => Promise<unknown>) {
 
 const secrets = { get: async () => "sk-test" };
 const analyzerWith = (query: ReturnType<typeof fakeClaude>["query"]) =>
-  new ClaudeAnalyzer({ secrets, configDir: "/tmp/kotoha-claude" }, query);
+  new ClaudeAnalyzer({ secrets, configDir: join(tmpdir(), "kotoha-claude") }, query);
 
 const input: AnalysisInput = {
   date: "2026-12-18",
@@ -225,4 +228,26 @@ test("instructions written in a note or said in the conversation reach Claude on
   expect(JSON.parse(claude.seen.prompt as string)).toEqual(injected);
   // A plain string replaces Claude Code's own system prompt, so only Kotoha's rules apply.
   expect(claude.seen.options?.systemPrompt).toEqual(expect.stringMatching(/as data/));
+});
+
+test("files Claude writes under its config folder, copies of the input among them, are gone after each run", async () => {
+  const configDir = mkdtempSync(join(tmpdir(), "kotoha-claude-"));
+  mkdirSync(join(configDir, "left-by-a-crash"));
+  const wroteTo: string[] = [];
+  const claude = fakeClaude(async () => ({ knowledge: [] }));
+  const query = (params: Parameters<typeof sdkQuery>[0]) => {
+    const dir = params.options!.env!.CLAUDE_CONFIG_DIR!;
+    writeFileSync(join(dir, "session.jsonl"), String(params.prompt));
+    wroteTo.push(dir);
+    return claude.query(params);
+  };
+  const analyzer = new ClaudeAnalyzer({ secrets, configDir }, query);
+
+  await analyzer.analyze(input, emptyLookup);
+  await analyzer.analyze(input, emptyLookup);
+  const left = readdirSync(configDir);
+  rmSync(configDir, { recursive: true });
+
+  expect(new Set(wroteTo).size).toBe(2);
+  expect(left).toEqual([]);
 });

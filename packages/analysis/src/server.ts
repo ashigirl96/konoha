@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
 import {
   createSdkMcpServer,
   query as sdkQuery,
@@ -119,14 +122,21 @@ export class ClaudeAnalyzer implements LearningAnalyzer {
       onMessage?: (message: SDKMessage) => void;
     },
     private readonly query?: (params: Parameters<typeof sdkQuery>[0]) => AsyncIterable<SDKMessage>,
-  ) {}
+  ) {
+    // Claude writes session files holding the input even with persistSession off, so nothing it
+    // leaves outlives a run; a crash may have left some behind before this process started.
+    rmSync(setup.configDir, { recursive: true, force: true });
+  }
 
   async analyze(input: AnalysisInput, lookup: LearningLookup): Promise<AnalysisResult> {
     const { secrets, ...setup } = this.setup;
     let lookupFailed = false;
+    mkdirSync(setup.configDir, { recursive: true });
+    const configDir = mkdtempSync(join(setup.configDir, "run-"));
     const result = await runAgent(
       {
         ...setup,
+        configDir,
         apiKey: await secrets.get(anthropicApiKey),
         systemPrompt: ANALYSIS_PROMPT,
         prompt: JSON.stringify(input),
@@ -134,7 +144,7 @@ export class ClaudeAnalyzer implements LearningAnalyzer {
         tools: lookupTools(lookup, () => (lookupFailed = true)),
       },
       this.query,
-    );
+    ).finally(() => rmSync(configDir, { recursive: true, force: true }));
     if (!lookupFailed) return result;
     // Without a working lookup the Host can't rule out that a "new" item already exists.
     const isNew = (f: KnowledgeFinding) => f.existingItemId === undefined;
