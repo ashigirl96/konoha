@@ -349,3 +349,58 @@ test("with nothing to practice yet, 練習に移る has nothing to send", () => 
   expect(o.app.study.startPractice(first.id)).toBeNull();
   o.app.close();
 });
+
+test("a review result reaches the plan, beside the learner's edit rather than over it", async () => {
+  const o = open();
+  await study(o, "2026-12-17", [{ word: ask, outcome: "noEnglish" }]);
+  o.app.study.editPracticePlan({ chat: "Mine.", practice: null });
+  const [item] = o.app.knowledge.search({});
+
+  o.app.study.review(item!.id, "again");
+
+  const { current, proposal } = o.app.study.getPracticePlan();
+  expect(current.chat).toBe("Mine.");
+  expect(proposal?.themes.map((t) => t.reason)).toEqual(["復習で「もう一度」を選んだ"]);
+  o.app.close();
+});
+
+test("a retracted correction takes its stumbles out of the plan", async () => {
+  const o = open();
+  const wrong = "I asked to my neighbor for help.";
+  const findings = (input: AnalysisInput): AnalysisResult => {
+    const known = o.app.knowledge.search({})[0];
+    const sources = [block(input, wrong)];
+    return {
+      usages: [
+        {
+          key: "ask",
+          pattern: ask,
+          meaning: "頼む",
+          ...(known && { existingUsageId: known.usages[0]!.id }),
+        },
+      ],
+      knowledge: [
+        {
+          ...(known && { existingItemId: known.id }),
+          kind: "example",
+          headword: "I asked my neighbor for help.",
+          meaning: "助けを求めた",
+          examples: [],
+          correction: { original: wrong, corrected: "I asked my neighbor for help.", reason: "r" },
+          usageKeys: ["ask"],
+          sources,
+        },
+      ],
+      observations: [{ usageKey: "ask", outcome: "mistaken", support: "none", sources }],
+    };
+  };
+  await o.day("2026-12-16", { note: [wrong] }, findings);
+  await o.day("2026-12-17", { note: [wrong] }, findings);
+  expect(o.app.study.getPracticePlan().current.themes).toHaveLength(1);
+  const [item] = o.app.knowledge.search({});
+
+  o.app.study.retractCorrection(item!.id, item!.corrections[0]!);
+
+  expect(o.app.study.getPracticePlan().current.themes).toEqual([]);
+  o.app.close();
+});

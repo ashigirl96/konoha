@@ -39,18 +39,25 @@ export function bootstrap(
       configDir: join(dirname(dbPath), "claude"),
       claudePath: options.claudePath,
     });
-  const conversation = new ConversationService(db, secrets, options.createLiveSession, options.now);
+  const conversation = new ConversationService(
+    db,
+    secrets,
+    options.createLiveSession,
+    options.now,
+    (studySessionId) => study.recordLiveSession(studySessionId),
+  );
+  const study = new StudyService(
+    db,
+    note,
+    knowledge,
+    learner,
+    conversation,
+    analyzer,
+    options.now,
+    options.writePracticePlan,
+  );
   return {
-    study: new StudyService(
-      db,
-      note,
-      knowledge,
-      learner,
-      conversation,
-      analyzer,
-      options.now,
-      options.writePracticePlan,
-    ),
+    study,
     note,
     knowledge,
     learner,

@@ -1,7 +1,8 @@
 import type { AnalysisInput } from "@kotoha/analysis/contract";
+import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import type { AnalysisRun, AnalysisSummary, PracticeTheme } from "./contract";
+import type { AnalysisRun, AnalysisSummary, ExternalSend, PracticeTheme } from "./contract";
 
 export const studySessions = sqliteTable("study_sessions", {
   id: text("id").primaryKey(),
@@ -37,4 +38,25 @@ export const analysisRuns = sqliteTable("analysis_runs", {
   status: text("status").$type<AnalysisRun["status"]>().notNull(),
   summary: text("summary", { mode: "json" }).$type<AnalysisSummary>(),
   error: text("error"),
+  // Held fragments this run analyzes again; they are settled when it succeeds.
+  reanalyzes: text("reanalyzes", { mode: "json" }).$type<string[]>(),
+});
+
+// What a run could not settle; it waits for the learner until a later run takes it over.
+export const heldFragments = sqliteTable("held_fragments", {
+  id: text("id").primaryKey(),
+  runId: text("run_id")
+    .notNull()
+    .references(() => analysisRuns.id),
+  excerpt: text("excerpt").notNull(),
+  reason: text("reason").notNull(),
+  sources: text("sources", { mode: "json" }).$type<KnowledgeSource[]>().notNull(),
+  settledByRunId: text("settled_by_run_id").references(() => analysisRuns.id),
+});
+
+export const externalSends = sqliteTable("external_sends", {
+  id: text("id").primaryKey(),
+  sentAt: text("sent_at").notNull(),
+  destination: text("destination").$type<ExternalSend["destination"]>().notNull(),
+  scope: text("scope", { mode: "json" }).$type<ExternalSend["scope"]>().notNull(),
 });

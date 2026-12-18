@@ -1,3 +1,4 @@
+import { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { z } from "zod";
 
 export const StudySession = z.object({
@@ -31,8 +32,63 @@ export const AnalysisRun = z.object({
 });
 export type AnalysisRun = z.infer<typeof AnalysisRun>;
 
-export const StudyHistoryEntry = StudySession.extend({ analysisRun: AnalysisRun.nullable() });
+// A fragment the analysis could not settle, kept with the original text until it is analyzed again.
+export const HeldFragment = z.object({
+  id: z.string(),
+  // incomplete: a line cut off by a dropped call; lookup_failed; or the analyzer's own reason.
+  reason: z.string(),
+  excerpt: z.string(),
+  sources: z.array(KnowledgeSource),
+});
+export type HeldFragment = z.infer<typeof HeldFragment>;
+
+export const StudyHistoryEntry = StudySession.extend({
+  analysisRun: AnalysisRun.nullable(),
+  held: z.array(HeldFragment),
+});
 export type StudyHistoryEntry = z.infer<typeof StudyHistoryEntry>;
+
+// A whole conversation of one study, or the whole note of one day.
+export type DeletionTarget =
+  | { type: "conversation"; sessionId: string }
+  | { type: "note"; date: string };
+
+// Remaining items and note blocks holding the same sentence, which the learner may delete as well.
+export type DeletionScope = {
+  itemIds: string[];
+  noteBlocks: { date: string; blockId: string }[];
+};
+
+export type DeletionImpact = {
+  // Evidence removed from review items and learning history.
+  sources: number;
+  items: number;
+  observations: number;
+  // Learning history left with no evidence, so it no longer counts.
+  excludedObservations: number;
+  sameText: {
+    items: { id: string; headword: string }[];
+    noteBlocks: { date: string; blockId: string; text: string }[];
+  };
+};
+
+// One request that carried the learner's data out of the device: when, to whom, and what part.
+// Only IDs and counts are kept, never the text sent or the credentials used.
+export type ExternalSend = {
+  id: string;
+  sentAt: string;
+  destination: "openai" | "anthropic";
+  scope:
+    | { kind: "liveSession"; studySessionId: string; date: string }
+    | {
+        kind: "analysis";
+        studySessionId: string;
+        date: string;
+        noteBlocks: number;
+        utterances: number;
+        bookmarks: number;
+      };
+};
 
 export const PracticeTheme = z.object({
   usageId: z.string(),

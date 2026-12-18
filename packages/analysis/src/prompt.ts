@@ -1,5 +1,5 @@
 // Bump on every change to the prompt so eval results can be compared across versions.
-export const ANALYSIS_PROMPT_VERSION = "2026-12-18.4";
+export const ANALYSIS_PROMPT_VERSION = "2026-12-18.5";
 
 export const ANALYSIS_PROMPT = `You organize what a Japanese learner of English studied today in Kotoha.
 
@@ -35,8 +35,12 @@ Rules:
 - Natural alternatives are not mistakes. The partner's words, quotes and deliberately wrong examples are
   not the learner's errors. Asking for an explanation in Japanese is not a mistake.
 - An utterance cut off by a dropped call is unfinished, not wrong: don't correct it on that alone.
-- A fragment whose meaning can't be settled (e.g. "bank って？": bank of a river or a bank?) goes to held,
-  not knowledge. Keep registering the other items.
+- A fragment whose meaning can't be settled (e.g. "bank って？": bank of a river or a bank?) goes to held
+  with reason "meaning_unsettled", not knowledge. Keep registering the other items.
+- When the transcript and a note disagree about what was said (e.g. the transcript has "walking" where the
+  note says "working"), the transcript may have misheard: put it in held with reason
+  "transcript_note_mismatch", citing both, and record no correction or observation from it.
+- A held entry's excerpt quotes the original text; never rewrite it.
 - Write meanings and reasons in Japanese; keep English expressions in English.
 
 Usages: a usage is one sense of an expression and the unit the learner practices (e.g. "ask someone for

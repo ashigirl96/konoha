@@ -28,6 +28,20 @@ export type KnowledgeSource = z.infer<typeof KnowledgeSource>;
 export const Usage = z.object({ id: z.string(), pattern: z.string(), meaning: z.string() });
 export type Usage = z.infer<typeof Usage>;
 
+export const EditableField = z.enum(["kind", "meaning", "corrections"]);
+export type EditableField = z.infer<typeof EditableField>;
+
+// The learner's own version of some fields; each one given is then kept from analysis.
+export const KnowledgeEdit = z
+  .object({
+    kind: KnowledgeKind,
+    meaning: z.string().trim().min(1),
+    corrections: z.array(Correction),
+  })
+  .partial()
+  .strict();
+export type KnowledgeEdit = z.infer<typeof KnowledgeEdit>;
+
 export const KnowledgeItem = z.object({
   id: z.string(),
   kind: KnowledgeKind,
@@ -37,10 +51,11 @@ export const KnowledgeItem = z.object({
   corrections: z.array(Correction),
   sources: z.array(KnowledgeSource),
   usages: z.array(Usage),
+  editedFields: z.array(EditableField),
 });
 export type KnowledgeItem = z.infer<typeof KnowledgeItem>;
 
-export type NewKnowledge = Omit<KnowledgeItem, "id" | "corrections" | "usages"> & {
+export type NewKnowledge = Omit<KnowledgeItem, "id" | "corrections" | "usages" | "editedFields"> & {
   usageIds: string[];
   existingItemId?: string;
   correction?: Correction;

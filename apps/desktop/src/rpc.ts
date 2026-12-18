@@ -3,7 +3,14 @@ import type {
   ConversationView,
   RecordedEvent,
 } from "@kotoha/conversation/contract";
-import type { KnowledgeItem, KnowledgeKind, Usage } from "@kotoha/knowledge/contract";
+import {
+  Correction,
+  EditableField,
+  type KnowledgeEdit,
+  type KnowledgeItem,
+  type KnowledgeKind,
+  type Usage,
+} from "@kotoha/knowledge/contract";
 import type {
   LabeledObservation,
   LearnerState,
@@ -13,6 +20,10 @@ import type {
 import type { DailyNote } from "@kotoha/note/contract";
 import type {
   AnalysisRun,
+  DeletionImpact,
+  DeletionScope,
+  DeletionTarget,
+  ExternalSend,
   PracticePlan,
   PracticePlanState,
   PracticePlanText,
@@ -32,6 +43,27 @@ export type AppRPC = {
       "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
       "study.finish": { params: { sessionId: string }; response: AnalysisRun | null };
       "study.retry": { params: { runId: string }; response: AnalysisRun };
+      "study.reanalyzeHeld": { params: { sessionId: string }; response: AnalysisRun | null };
+      "study.retractCorrection": {
+        params: { itemId: string; correction: Correction };
+        response: void;
+      };
+      "library.edit": { params: { id: string; edit: KnowledgeEdit }; response: KnowledgeItem };
+      "library.unprotect": {
+        params: { id: string; field: EditableField };
+        response: KnowledgeItem;
+      };
+      "learner.retract": { params: { observationId: string }; response: void };
+      "study.deletionImpact": {
+        params: { target: DeletionTarget; scope?: DeletionScope };
+        response: DeletionImpact;
+      };
+      "study.delete": {
+        params: { target: DeletionTarget; scope?: DeletionScope };
+        response: DeletionImpact;
+      };
+      "study.sends": { params: undefined; response: ExternalSend[] };
+      "study.deleteSends": { params: { ids: string[] }; response: void };
       "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
       "study.practicePlan": { params: undefined; response: PracticePlanState };
       "study.generatePracticePlan": { params: undefined; response: PracticePlan };
@@ -43,6 +75,11 @@ export type AppRPC = {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
       };
+      "library.deletionImpact": {
+        params: { itemId: string };
+        response: { sources: number; usages: number };
+      };
+      "library.delete": { params: { itemId: string }; response: void };
       "learner.usageHistory": {
         params: { usageId: string };
         response: { state: LearnerState; observations: LabeledObservation[] };
@@ -97,6 +134,20 @@ export function requestHandlers({
       study.saveNote(sessionId, text),
     "study.finish": ({ sessionId }: { sessionId: string }) => study.finish(sessionId),
     "study.retry": ({ runId }: { runId: string }) => study.retry(runId),
+    "study.reanalyzeHeld": ({ sessionId }: { sessionId: string }) => study.reanalyzeHeld(sessionId),
+    "study.retractCorrection": (p: { itemId: string; correction: unknown }) =>
+      study.retractCorrection(p.itemId, Correction.parse(p.correction)),
+    "library.edit": ({ id, edit }: { id: string; edit: unknown }) => knowledge.edit(id, edit),
+    "library.unprotect": ({ id, field }: { id: string; field: unknown }) =>
+      knowledge.unprotect(id, EditableField.parse(field)),
+    "learner.retract": ({ observationId }: { observationId: string }) =>
+      learner.retract(observationId),
+    "study.deletionImpact": (p: { target: DeletionTarget; scope?: DeletionScope }) =>
+      study.deletionImpact(p.target, p.scope),
+    "study.delete": (p: { target: DeletionTarget; scope?: DeletionScope }) =>
+      study.delete(p.target, p.scope),
+    "study.sends": () => study.sends(),
+    "study.deleteSends": ({ ids }: { ids: string[] }) => study.deleteSends(ids),
     "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
       study.review(itemId, rating),
     "study.practicePlan": () => study.getPracticePlan(),
@@ -108,6 +159,9 @@ export function requestHandlers({
     "study.discardPracticePlanEdit": () => study.discardPracticePlanEdit(),
     "study.startPractice": ({ sessionId }: { sessionId: string }) => study.startPractice(sessionId),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
+    "library.deletionImpact": ({ itemId }: { itemId: string }) =>
+      knowledge.itemDeletionImpact(itemId),
+    "library.delete": ({ itemId }: { itemId: string }) => knowledge.deleteItem(itemId),
     "learner.usageHistory": ({ usageId }: { usageId: string }) => ({
       state: learner.state(usageId),
       observations: learner.history(usageId),
@@ -136,7 +190,9 @@ export function requestHandlers({
       conversation.end(connectionId),
     "conversation.get": ({ studySessionId }: { studySessionId: string }) =>
       conversation.get(studySessionId) ?? null,
-    "conversation.setBookmark": ({ utteranceId, on }: { utteranceId: string; on: boolean }) =>
-      conversation.setBookmark(utteranceId, on),
+    // Through study, so a line already analyzed is reviewed again around its new star.
+    "conversation.setBookmark": ({ utteranceId, on }: { utteranceId: string; on: boolean }) => {
+      study.setBookmark(utteranceId, on);
+    },
   };
 }

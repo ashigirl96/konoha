@@ -5,15 +5,23 @@ import {
   LiveConversation,
   type SettingsApi,
 } from "@kotoha/conversation/ui";
-import type {
-  KnowledgeItem,
-  KnowledgeKind,
-  KnowledgeSource,
-  Usage,
-} from "@kotoha/knowledge/contract";
-import { Library } from "@kotoha/knowledge/ui";
-import { PracticeBoard, type PracticeBoardApi, Review, UsageHistory } from "@kotoha/learner/ui";
-import { type PracticePlanApi, PracticePlanView, StudyHistory, TodayStudy } from "@kotoha/study/ui";
+import type { KnowledgeItem, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
+import { Library, type LibraryApi } from "@kotoha/knowledge/ui";
+import {
+  PracticeBoard,
+  type PracticeBoardApi,
+  Review,
+  UsageHistory,
+  type UsageHistoryApi,
+} from "@kotoha/learner/ui";
+import type { DeletionScope, DeletionTarget } from "@kotoha/study/contract";
+import {
+  type PracticePlanApi,
+  PracticePlanView,
+  SendHistory,
+  StudyHistory,
+  TodayStudy,
+} from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -40,20 +48,36 @@ const studyApi = {
     return rpc.request["study.finish"]({ sessionId });
   },
   retry: (runId: string) => rpc.request["study.retry"]({ runId }),
+  reanalyzeHeld: (sessionId: string) => rpc.request["study.reanalyzeHeld"]({ sessionId }),
 };
 
 const historyApi = {
   history: () => rpc.request["study.history"](),
   note: (date: string) => rpc.request["note.get"]({ date }),
   conversation: (studySessionId: string) => rpc.request["conversation.get"]({ studySessionId }),
+  deletionImpact: (target: DeletionTarget) => rpc.request["study.deletionImpact"]({ target }),
+  delete: (target: DeletionTarget, scope: DeletionScope) =>
+    rpc.request["study.delete"]({ target, scope }),
 };
 
-const libraryApi = {
-  search: (kind: KnowledgeKind, query: string) => rpc.request["library.search"]({ kind, query }),
+const sendHistoryApi = {
+  sends: () => rpc.request["study.sends"](),
+  delete: (ids: string[]) => rpc.request["study.deleteSends"]({ ids }),
 };
 
-const usageHistoryApi = {
-  history: (usageId: string) => rpc.request["learner.usageHistory"]({ usageId }),
+const libraryApi: LibraryApi = {
+  search: (kind, query) => rpc.request["library.search"]({ kind, query }),
+  edit: (id, edit) => rpc.request["library.edit"]({ id, edit }),
+  unprotect: (id, field) => rpc.request["library.unprotect"]({ id, field }),
+  retractCorrection: (itemId, correction) =>
+    rpc.request["study.retractCorrection"]({ itemId, correction }),
+  deletionImpact: (itemId) => rpc.request["library.deletionImpact"]({ itemId }),
+  delete: (itemId) => rpc.request["library.delete"]({ itemId }),
+};
+
+const usageHistoryApi: UsageHistoryApi = {
+  history: (usageId) => rpc.request["learner.usageHistory"]({ usageId }),
+  retract: (observationId) => rpc.request["learner.retract"]({ observationId }),
 };
 
 const practiceApi: PracticeBoardApi = {
@@ -230,6 +254,8 @@ function App() {
         <main className="mx-auto max-w-2xl p-8">
           <h1 className="text-2xl font-bold">英会話の設定</h1>
           <ConversationSettingsForm api={settingsApi} />
+          <h2 className="mt-8 mb-2 text-xl font-bold">送信履歴</h2>
+          <SendHistory api={sendHistoryApi} />
         </main>
       )}
     </>
