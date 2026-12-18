@@ -9,7 +9,7 @@ import {
 } from "@kotoha/analysis/contract";
 import { type ConversationView, isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
-import type { KnowledgeSource } from "@kotoha/knowledge/contract";
+import type { Correction, KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
@@ -75,7 +75,7 @@ export class StudyService {
 
   // Each session with its latest Analysis Run, so its status survives leaving the screen.
   getHistory(): StudyHistoryEntry[] {
-    const { input: _, ...runColumns } = getTableColumns(analysisRuns);
+    const { input: _, reanalyzes: __, ...runColumns } = getTableColumns(analysisRuns);
     const latestRuns = new Map(
       this.db
         .select(runColumns)
@@ -205,6 +205,14 @@ export class StudyService {
       return toRun(covered.get(inputKey(first))!);
     }
     return this.enqueue(run.sessionId, run.noteVersion, input, reanalyzes);
+  }
+
+  // Takes back a correction together with the stumbles it stood for.
+  retractCorrection(itemId: string, correction: Correction) {
+    this.db.transaction((tx) => {
+      const { usageIds, sources } = this.knowledge.retractCorrection(tx, itemId, correction);
+      this.learner.retractMistakes(tx, usageIds, new Set(sources.map(sourceId)));
+    });
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -337,6 +345,7 @@ export class StudyService {
             scene: scene ?? null,
             sources: withBookmarks(input, cite(sources)),
           })),
+          new Set([...input.noteBlocks, ...input.utterances].map((b) => b.id)),
         );
         if (reanalyzes.length > 0)
           tx.update(heldFragments)

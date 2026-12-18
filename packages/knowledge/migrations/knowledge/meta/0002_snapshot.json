@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a76c091a-7b25-4bf0-ab42-ddff24c0c2a0",
+  "id": "d2da8b40-9b6c-400e-b5f6-685ab66f7392",
   "prevId": "69628c9f-36b2-4f06-9f6a-9ae0a48e3fa4",
   "tables": {
     "knowledge_item_usages": {
@@ -117,6 +117,14 @@
         },
         "edited_fields": {
           "name": "edited_fields",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'[]'"
+        },
+        "retracted_corrections": {
+          "name": "retracted_corrections",
           "type": "text",
           "primaryKey": false,
           "notNull": true,

@@ -16,6 +16,11 @@ export const knowledgeItems = sqliteTable("knowledge_items", {
     .$type<EditableField[]>()
     .notNull()
     .default(sql`'[]'`),
+  // Corrections the learner took back; analysis never adds them again.
+  retractedCorrections: text("retracted_corrections", { mode: "json" })
+    .$type<Correction[]>()
+    .notNull()
+    .default(sql`'[]'`),
 });
 
 export const usages = sqliteTable("usages", {

@@ -341,3 +341,84 @@ test("changing an item's kind keeps its sources and the usage's history", async 
   expect(phrases).toEqual([]);
   expect(after).toEqual(before);
 });
+
+// The learner wrote down a line with "ask to"; the analysis calls it a mistake every time.
+const askTo = () =>
+  new LookingAnalyzer((input, lookup) => {
+    const [known] = lookup.searchKnowledge("I asked my neighbor for help.");
+    const sources = input.noteBlocks.map((b) => ({ type: "note" as const, blockId: b.id }));
+    return {
+      usages: [{ key: "ask", ...ask, ...(known && { existingUsageId: known.usages[0]!.id }) }],
+      knowledge: [
+        {
+          ...(known && { existingItemId: known.id }),
+          kind: "example",
+          headword: "I asked my neighbor for help.",
+          meaning: "隣の人に助けを求めた",
+          examples: [],
+          correction: {
+            original: "I asked to my neighbor for help.",
+            corrected: "I asked my neighbor for help.",
+            reason: "頼む相手は ask の直後に置く",
+          },
+          usageKeys: ["ask"],
+          sources,
+        },
+      ],
+      observations: [{ usageKey: "ask", outcome: "mistaken", support: "none", sources }],
+    };
+  });
+
+test("a retracted correction leaves the mistakes, the counts and later re-analysis", async () => {
+  const app = open(askTo());
+  const study = app.study.start();
+  app.study.saveNote(study.id, "I asked to my neighbor for help.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+  const usageId = item!.usages[0]!.id;
+
+  app.study.retractCorrection(item!.id, item!.corrections[0]!);
+  const retracted = {
+    item: app.knowledge.get(item!.id)!.corrections,
+    mistakes: app.learner.recentMistakes({ since: study.date, until: study.date }),
+    stumbles: app.learner.state(usageId).stumbles,
+  };
+  app.study.saveNote(study.id, "I asked to my neighbor for help!");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [again] = app.knowledge.search({});
+  const mistakes = app.learner.recentMistakes({ since: study.date, until: study.date });
+  const state = app.learner.state(usageId);
+  app.close();
+
+  expect(retracted).toEqual({ item: [], mistakes: [], stumbles: 0 });
+  expect(again!.corrections).toEqual([]);
+  expect(again!.sources.map((s) => s.excerpt)).toEqual(["I asked to my neighbor for help!"]);
+  expect(mistakes).toEqual([]);
+  expect(state.stumbles).toBe(0);
+});
+
+test("a retracted judgment leaves the usage's history, proficiency and later re-analysis", async () => {
+  const app = open(askTo());
+  const study = app.study.start();
+  app.study.saveNote(study.id, "I asked to my neighbor for help.");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const [item] = app.knowledge.search({});
+  const usageId = item!.usages[0]!.id;
+  const [judgment] = app.learner.history(usageId);
+
+  app.learner.retract(judgment!.id);
+  app.study.saveNote(study.id, "I asked to my neighbor for help!");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const history = app.learner.history(usageId);
+  const state = app.learner.state(usageId);
+  const mistakes = app.learner.recentMistakes({ since: study.date, until: study.date });
+  app.close();
+
+  expect(history).toEqual([]);
+  expect(state).toMatchObject({ stumbles: 0, proficiency: null });
+  expect(mistakes).toEqual([]);
+});

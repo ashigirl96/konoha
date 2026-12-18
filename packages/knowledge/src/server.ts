@@ -74,6 +74,32 @@ export class KnowledgeService {
     return this.get(id)!;
   }
 
+  // Runs inside the caller's transaction. Returns the item's usages and the places it rests on, so
+  // the caller can take back the stumbles the correction stood for.
+  retractCorrection(
+    tx: BunSQLiteDatabase,
+    id: string,
+    correction: Correction,
+  ): { usageIds: string[]; sources: KnowledgeSource[] } {
+    const item = tx.select().from(knowledgeItems).where(eq(knowledgeItems.id, id)).get();
+    if (!item) throw new Error(`Unknown Knowledge Item: ${id}`);
+    const same = sameCorrection(correction);
+    tx.update(knowledgeItems)
+      .set({
+        corrections: item.corrections.filter((c) => !same(c)),
+        retractedCorrections: [...item.retractedCorrections.filter((c) => !same(c)), correction],
+      })
+      .where(eq(knowledgeItems.id, id))
+      .run();
+    const usageIds = tx
+      .select({ usageId: knowledgeItemUsages.usageId })
+      .from(knowledgeItemUsages)
+      .where(eq(knowledgeItemUsages.itemId, id))
+      .all()
+      .map((l) => l.usageId);
+    return { usageIds, sources: item.sources };
+  }
+
   // Runs inside the caller's transaction; returns each usage's ID in the order given.
   recordUsages(
     tx: BunSQLiteDatabase,
@@ -105,7 +131,7 @@ export class KnowledgeService {
       .orderBy(sql`${knowledgeItemUsages}.rowid`)
       .all();
     const usagesOf = Map.groupBy(links, (l) => l.itemId);
-    return rows.map((row) => ({
+    return rows.map(({ retractedCorrections: _, ...row }) => ({
       ...row,
       usages: (usagesOf.get(row.id) ?? []).map((l): Usage => l.usage),
     }));
@@ -150,7 +176,12 @@ export class KnowledgeService {
             ? existing.corrections
             : [
                 ...existing.corrections,
-                ...corrections.filter((c) => !existing.corrections.some(sameCorrection(c))),
+                ...corrections.filter(
+                  (c) =>
+                    ![...existing.corrections, ...existing.retractedCorrections].some(
+                      sameCorrection(c),
+                    ),
+                ),
               ],
           sources: mergeSources(existing.sources, finding.sources),
         })
