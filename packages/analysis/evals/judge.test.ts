@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { AnalysisResult } from "../src/contract";
-import { judge } from "./judge";
+import { type Check, judge } from "./judge";
 
 const result: AnalysisResult = {
   usages: [
@@ -50,7 +50,7 @@ const result: AnalysisResult = {
 };
 
 test("each expected judgment is checked against what the analysis returned", () => {
-  const verdicts = [
+  const checks: Check[] = [
     {
       correction: {
         original: "I asked to my neighbor for help.",
@@ -75,7 +75,8 @@ test("each expected judgment is checked against what the analysis returned", () 
     { observed: { cites: "u3", support: "none" } },
     { observed: { cites: "u5", support: "repetition" } },
     { observed: { cites: "u7", retry: true } },
-  ].map((check) => judge(check, result));
+  ];
+  const verdicts = checks.map((check) => judge(check, result));
 
   expect(verdicts).toEqual([
     "pass",

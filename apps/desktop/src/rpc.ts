@@ -4,6 +4,7 @@ import type {
   RecordedEvent,
 } from "@kotoha/conversation/contract";
 import type { KnowledgeItem, KnowledgeKind } from "@kotoha/knowledge/contract";
+import type { LabeledObservation, LearnerState } from "@kotoha/learner/contract";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { AnalysisRun, StudyHistoryEntry, StudySession } from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
@@ -22,6 +23,10 @@ export type AppRPC = {
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
+      };
+      "learner.usageHistory": {
+        params: { usageId: string };
+        response: { state: LearnerState; observations: LabeledObservation[] };
       };
       "note.get": { params: { date: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
@@ -52,6 +57,7 @@ export const maxRequestTime = 30_000;
 export function requestHandlers({
   study,
   knowledge,
+  learner,
   note,
   conversation,
 }: ReturnType<typeof bootstrap>) {
@@ -64,6 +70,10 @@ export function requestHandlers({
     "study.finish": ({ sessionId }: { sessionId: string }) => study.finish(sessionId),
     "study.retry": ({ runId }: { runId: string }) => study.retry(runId),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
+    "learner.usageHistory": ({ usageId }: { usageId: string }) => ({
+      state: learner.state(usageId),
+      observations: learner.history(usageId),
+    }),
     "note.get": ({ date }: { date: string }) => note.get(date),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),

@@ -4,7 +4,7 @@ import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor, NoteBlocksView } from "@kotoha/note/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
+import type { AnalysisRun, AnalysisSummary, StudyHistoryEntry, StudySession } from "./contract";
 
 export type StudyApi = {
   start(): Promise<StudySession>;
@@ -120,6 +120,13 @@ export function TodayStudy({
   );
 }
 
+// How the learner managed comes before what was filed.
+function summaryText(s: AnalysisSummary) {
+  const filed = `新規 ${s.newItems}件・再登場 ${s.reappearedItems}件・訂正 ${s.corrections}か所`;
+  if (s.hintRetries === undefined) return `整理済み: ${filed}`;
+  return `ヒントで言い直せた ${s.hintRetries}件・英語が出てこなかった ${s.noEnglish}件（整理済み: ${filed}）`;
+}
+
 function AnalysisStatus({
   run,
   onRetry,
@@ -132,9 +139,7 @@ function AnalysisStatus({
   const text = {
     pending: "整理中…",
     running: "整理中…",
-    succeeded: run.summary
-      ? `整理済み: 新規 ${run.summary.newItems}件・再登場 ${run.summary.reappearedItems}件・訂正 ${run.summary.corrections}か所`
-      : "整理済み",
+    succeeded: run.summary ? summaryText(run.summary) : "整理済み",
     failed: `整理できませんでした: ${run.error}`,
     interrupted: "整理が中断されました",
   }[run.status];

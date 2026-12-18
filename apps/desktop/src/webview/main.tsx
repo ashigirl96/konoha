@@ -5,8 +5,9 @@ import {
   LiveConversation,
   type SettingsApi,
 } from "@kotoha/conversation/ui";
-import type { KnowledgeKind, KnowledgeSource } from "@kotoha/knowledge/contract";
+import type { KnowledgeKind, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
 import { Library } from "@kotoha/knowledge/ui";
+import { UsageHistory } from "@kotoha/learner/ui";
 import { StudyHistory, TodayStudy } from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
@@ -46,6 +47,10 @@ const libraryApi = {
   search: (kind: KnowledgeKind, query: string) => rpc.request["library.search"]({ kind, query }),
 };
 
+const usageHistoryApi = {
+  history: (usageId: string) => rpc.request["learner.usageHistory"]({ usageId }),
+};
+
 const conversationApi: ConversationApi = {
   hasApiKey: () => rpc.request["conversation.hasApiKey"](),
   setApiKey: (key) => rpc.request["conversation.setApiKey"]({ key }),
@@ -63,7 +68,8 @@ const settingsApi: SettingsApi = {
 
 type Screen =
   | { name: "today" | "library" | "history" | "settings" }
-  | { name: "source"; date: string; highlightId: string };
+  | { name: "source"; date: string; highlightId: string }
+  | { name: "usage"; usage: Usage };
 
 const tabs = [
   { name: "today", label: "今日の学習" },
@@ -118,8 +124,25 @@ function App() {
       {/* Stays mounted between visits so the chosen page and search survive opening a source. */}
       <main hidden={screen.name !== "library"} className="mx-auto max-w-2xl p-8">
         <h1 className="mb-6 text-2xl font-bold">ライブラリ</h1>
-        <Library key={libraryVisit} api={libraryApi} onOpenSource={openSource} />
+        <Library
+          key={libraryVisit}
+          api={libraryApi}
+          onOpenSource={openSource}
+          onOpenUsage={(usage) => setScreen({ name: "usage", usage })}
+        />
       </main>
+      {screen.name === "usage" && (
+        <main className="mx-auto max-w-2xl p-8">
+          <button
+            type="button"
+            onClick={() => setScreen({ name: "library" })}
+            className="mb-4 text-sm text-indigo-700"
+          >
+            ← ライブラリへ戻る
+          </button>
+          <UsageHistory api={usageHistoryApi} usage={screen.usage} onOpenSource={openSource} />
+        </main>
+      )}
       {screen.name === "source" && (
         <main className="mx-auto max-w-2xl p-8">
           <button
