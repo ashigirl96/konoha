@@ -1,0 +1,21 @@
+{
+  "area": "correction",
+  "situation": "I asked to my neighbor for help.",
+  "expected": "余分な to を指摘し、原文と修正例、理由を残す。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [{ "id": "b1", "text": "I asked to my neighbor for help." }],
+    "utterances": []
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [
+    {
+      "correction": {
+        "original": "I asked to my neighbor for help.",
+        "corrected": "asked my neighbor for help"
+      }
+    },
+    { "corrections": 1 },
+    { "cites": ["b1"] }
+  ]
+}

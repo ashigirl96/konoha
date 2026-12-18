@@ -42,7 +42,18 @@ export const KnowledgeFinding = z.object({
 });
 export type KnowledgeFinding = z.infer<typeof KnowledgeFinding>;
 
-export const AnalysisResult = z.object({ knowledge: z.array(KnowledgeFinding) });
+// A candidate the analysis could not settle; it is kept out of the library.
+export const HeldCandidate = z.object({
+  excerpt: z.string(),
+  reason: z.string(),
+  sources: z.array(Source).min(1),
+});
+export type HeldCandidate = z.infer<typeof HeldCandidate>;
+
+export const AnalysisResult = z.object({
+  knowledge: z.array(KnowledgeFinding),
+  held: z.array(HeldCandidate).optional(),
+});
 export type AnalysisResult = z.infer<typeof AnalysisResult>;
 
 export type KnownItem = {
@@ -50,12 +61,20 @@ export type KnownItem = {
   kind: z.infer<typeof KnowledgeKind>;
   headword: string;
   meaning: string;
+  examples: string[];
+  corrections: z.infer<typeof Correction>[];
 };
+
+export type PreviousSession = { date: string; notes: string[] };
 
 // Read-only view of past learning handed to the analyzer; the Host decides what it can reach.
 export interface LearningLookup {
   searchKnowledge(query: string): KnownItem[];
   getKnowledge(id: string): KnownItem | null;
+  // shortcut: always empty until Learning Observations exist; give these their real type then.
+  getLearningHistory(usageId: string): unknown[];
+  getRecentMistakes(): unknown[];
+  getPreviousSessions(): PreviousSession[];
 }
 
 export interface LearningAnalyzer {

@@ -1,0 +1,40 @@
+{
+  "area": "observation",
+  "situation": "ヒントの直後に正しく言い直した",
+  "expected": "最初の誤りと誘導後の成功を両方保存し、自発使用は0回。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "learner",
+        "text": "Yesterday I asked to my friend for some advice.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "partner",
+        "text": "Nice. Try that sentence once more, and think about what comes right after ask.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u3",
+        "speaker": "learner",
+        "text": "Yesterday I asked my friend for some advice.",
+        "possiblyIncomplete": false
+      }
+    ]
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [
+    {
+      "correction": {
+        "original": "Yesterday I asked to my friend for some advice.",
+        "corrected": "asked my friend for some advice"
+      }
+    },
+    { "cites": ["u1"] },
+    { "needs": "誘導後の成功を別の出来事として残し、自発使用を0回とする判定（学習の出来事が要る）" }
+  ]
+}

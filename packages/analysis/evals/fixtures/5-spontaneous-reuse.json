@@ -1,0 +1,47 @@
+{
+  "area": "classification",
+  "situation": "以前つまずいた用法を後日の雑談で自力で使った",
+  "expected": "既存の用法に関連付け、自発使用を1回記録する。",
+  "input": {
+    "date": "2026-12-21",
+    "noteBlocks": [],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "partner",
+        "text": "How was your weekend?",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "learner",
+        "text": "Good. My sister had a problem at work, so she asked me for advice.",
+        "possiblyIncomplete": false
+      }
+    ]
+  },
+  "past": {
+    "knowledge": [
+      {
+        "id": "k-ask",
+        "kind": "phrase",
+        "headword": "ask someone for something",
+        "meaning": "人に何かを頼む",
+        "examples": ["I asked my neighbor for help."],
+        "corrections": [
+          {
+            "original": "I asked to my neighbor for help.",
+            "corrected": "I asked my neighbor for help.",
+            "reason": "頼む相手は ask の直後に置く"
+          }
+        ]
+      }
+    ],
+    "previousSessions": [{ "date": "2026-12-18", "notes": ["I asked to my neighbor for help."] }]
+  },
+  "checks": [
+    { "existingItemId": "k-ask" },
+    { "corrections": 0 },
+    { "needs": "自発使用を1回記録する（学習の出来事が要る）" }
+  ]
+}
