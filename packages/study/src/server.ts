@@ -9,7 +9,7 @@ import {
 } from "@kotoha/analysis/contract";
 import { type ConversationView, isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
-import type { Correction, KnowledgeItem, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
+import type { Correction, KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { SelfAssessment } from "@kotoha/learner/contract";
 import type { LearnerService } from "@kotoha/learner/server";
@@ -37,7 +37,9 @@ import {
   type ExternalSend,
   type HeldFragment,
   type StudyHistoryEntry,
+  type SplitOutcome,
   type StudySession,
+  type UsageParts,
   UsageSplit,
 } from "./contract";
 import {
@@ -259,11 +261,7 @@ export class StudyService {
     });
   }
 
-  // The items that practice the usage, and the usages analysis merged into it.
-  usageParts(usageId: string): {
-    items: KnowledgeItem[];
-    merges: { id: string; usage: Usage }[];
-  } {
+  usageParts(usageId: string): UsageParts {
     const merges = this.db
       .select()
       .from(usageMerges)
@@ -275,6 +273,7 @@ export class StudyService {
     );
     return {
       items: this.knowledge.linkedTo(usageId),
+      observations: this.learner.history(usageId),
       merges: merges.map((m) => ({ id: m.id, usage: usages.get(m.fromUsageId)! })),
     };
   }
@@ -297,10 +296,7 @@ export class StudyService {
 
   // Moves the chosen items and history to a new usage; history tied to both is held rather than
   // counted twice, and analysis never merges the two again.
-  splitUsage(
-    from: string,
-    input: unknown,
-  ): { usage: Usage; heldObservations: number; heldReviews: number } {
+  splitUsage(from: string, input: unknown): SplitOutcome {
     const { pattern, meaning, itemIds, observationIds } = UsageSplit.parse(input);
     if (this.knowledge.usages([from]).length === 0) throw new Error(`Unknown Usage: ${from}`);
     return this.db.transaction((tx) => {

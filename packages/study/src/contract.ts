@@ -1,4 +1,5 @@
-import { KnowledgeSource } from "@kotoha/knowledge/contract";
+import { type KnowledgeItem, KnowledgeSource, type Usage } from "@kotoha/knowledge/contract";
+import type { LabeledObservation } from "@kotoha/learner/contract";
 import { z } from "zod";
 
 export const StudySession = z.object({
@@ -54,6 +55,16 @@ export const UsageSplit = z.object({
   observationIds: z.array(z.string()),
 });
 export type UsageSplit = z.infer<typeof UsageSplit>;
+
+// What the usage screen offers to split off, and the usages analysis merged into it.
+export type UsageParts = {
+  items: KnowledgeItem[];
+  observations: LabeledObservation[];
+  merges: { id: string; usage: Usage }[];
+};
+
+// Held history counts for neither usage until analysis reads its place again.
+export type SplitOutcome = { usage: Usage; heldObservations: number; heldReviews: number };
 
 // A whole conversation of one study, or the whole note of one day.
 export type DeletionTarget =

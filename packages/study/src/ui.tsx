@@ -1,5 +1,6 @@
 import type { ConversationView } from "@kotoha/conversation/contract";
 import { ConversationLog, ConversationSettingsSummary } from "@kotoha/conversation/ui";
+import type { Usage } from "@kotoha/knowledge/contract";
 import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor, NoteBlocksView } from "@kotoha/note/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
@@ -11,8 +12,11 @@ import type {
   DeletionScope,
   DeletionTarget,
   ExternalSend,
+  SplitOutcome,
   StudyHistoryEntry,
   StudySession,
+  UsageParts,
+  UsageSplit,
 } from "./contract";
 
 export type StudyApi = {
@@ -483,5 +487,180 @@ export function SendHistory({ api }: { api: SendHistoryApi }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+export type UsageRepairApi = {
+  parts(usageId: string): Promise<UsageParts>;
+  unmerge(mergeId: string): Promise<void>;
+  split(usageId: string, split: UsageSplit): Promise<SplitOutcome>;
+};
+
+// Puts right a usage analysis got wrong: undo a merge, or split chosen examples and events off it.
+export function UsageRepair({
+  api,
+  usage,
+  onChanged,
+  onOpenUsage,
+}: {
+  api: UsageRepairApi;
+  usage: Usage;
+  onChanged(): void;
+  onOpenUsage(usage: Usage): void;
+}) {
+  const [parts, setParts] = useState<UsageParts>();
+  const [splitting, setSplitting] = useState(false);
+  const [done, setDone] = useState<SplitOutcome>();
+  const [error, setError] = useState<string>();
+
+  const load = useCallback(
+    () => api.parts(usage.id).then(setParts, (e: unknown) => setError(String(e))),
+    [api, usage.id],
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+  const changed = () => {
+    load();
+    onChanged();
+  };
+
+  return (
+    <section className="mb-6 space-y-2 text-sm">
+      {error && <p className="text-red-600">{error}</p>}
+      {parts?.merges.map((m) => (
+        <p key={m.id}>
+          整理で「{m.usage.pattern}」（{m.usage.meaning}）をこの用法にまとめました
+          <button
+            type="button"
+            onClick={() => api.unmerge(m.id).then(changed, (e: unknown) => setError(String(e)))}
+            className="ml-2 text-xs text-red-700 hover:underline"
+          >
+            統合を取り消す
+          </button>
+        </p>
+      ))}
+      {done && (
+        <p role="status">
+          「
+          <button
+            type="button"
+            onClick={() => onOpenUsage(done.usage)}
+            className="text-indigo-700 hover:underline"
+          >
+            {done.usage.pattern}
+          </button>
+          」に分けました。
+          {done.heldObservations + done.heldReviews > 0 &&
+            `どちらの用法か決められない記録 ${done.heldObservations} 件と復習 ${done.heldReviews} 件は、どちらにも数えず保留にしました。`}
+        </p>
+      )}
+      {parts && !splitting && (
+        <button
+          type="button"
+          onClick={() => setSplitting(true)}
+          className="text-xs text-indigo-700 hover:underline"
+        >
+          例文や記録を別の用法に分ける
+        </button>
+      )}
+      {parts && splitting && (
+        <SplitForm
+          parts={parts}
+          onCancel={() => setSplitting(false)}
+          onSplit={(split) =>
+            api.split(usage.id, split).then(
+              (outcome) => {
+                setDone(outcome);
+                setSplitting(false);
+                changed();
+              },
+              (e: unknown) => setError(String(e)),
+            )
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+function SplitForm({
+  parts,
+  onSplit,
+  onCancel,
+}: {
+  parts: UsageParts;
+  onSplit(split: UsageSplit): void;
+  onCancel(): void;
+}) {
+  const [pattern, setPattern] = useState("");
+  const [meaning, setMeaning] = useState("");
+  const [itemIds, setItemIds] = useState<string[]>([]);
+  const [observationIds, setObservationIds] = useState<string[]>([]);
+  const toggle = (set: typeof setItemIds, id: string) => (on: boolean) =>
+    set((ids) => (on ? [...ids, id] : ids.filter((i) => i !== id)));
+
+  return (
+    <form
+      className="space-y-2 rounded-lg border border-gray-200 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSplit({ pattern, meaning, itemIds, observationIds });
+      }}
+    >
+      <label className="block">
+        新しい用法の型
+        <input
+          required
+          value={pattern}
+          onChange={(e) => setPattern(e.target.value)}
+          placeholder="ask someone to do something"
+          className="mt-1 w-full rounded border border-gray-300 p-1"
+        />
+      </label>
+      <label className="block">
+        意味
+        <input
+          required
+          value={meaning}
+          onChange={(e) => setMeaning(e.target.value)}
+          className="mt-1 w-full rounded border border-gray-300 p-1"
+        />
+      </label>
+      <fieldset>
+        <legend className="text-gray-600">移す項目</legend>
+        {parts.items.map((i) => (
+          <Check key={i.id} onChange={toggle(setItemIds, i.id)}>
+            {i.headword}
+          </Check>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend className="text-gray-600">移す記録</legend>
+        {parts.observations.map((o) => (
+          <Check key={o.id} onChange={toggle(setObservationIds, o.id)}>
+            {o.date} {o.label}: {o.sources.map((s) => s.excerpt).join(" / ")}
+          </Check>
+        ))}
+      </fieldset>
+      <p className="text-xs text-gray-600">
+        選ばなかった記録のうち、移す項目と同じ発言やメモに基づくものは、どちらにも数えず保留にします。
+      </p>
+      <button type="submit" className="rounded bg-indigo-600 px-3 py-1 text-white">
+        分ける
+      </button>
+      <button type="button" onClick={onCancel} className="ml-2 text-gray-600">
+        やめる
+      </button>
+    </form>
+  );
+}
+
+function Check({ children, onChange }: { children: ReactNode; onChange(on: boolean): void }) {
+  return (
+    <label className="block">
+      <input type="checkbox" onChange={(e) => onChange(e.target.checked)} className="mr-2" />
+      {children}
+    </label>
   );
 }

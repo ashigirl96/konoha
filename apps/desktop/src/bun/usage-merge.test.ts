@@ -70,9 +70,6 @@ const stumble = (input: AnalysisInput, text: string, usageKey: string) => ({
 
 const itemOf = (app: ReturnType<typeof open>["app"], headword: string) =>
   app.knowledge.search({ kind: "example" }).find((i) => i.headword === headword)!;
-const observationCount = (app: ReturnType<typeof open>["app"], usageIds: string[]) =>
-  usageIds.reduce((n, id) => n + app.learner.history(id).length, 0);
-
 test("analysis merges two usages it finds are one, and the learner can undo it without anything being counted twice", async () => {
   const { app, day } = open();
   await day("2026-12-18", [forHelp, toHelp], (input) => ({

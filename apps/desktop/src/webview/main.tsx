@@ -15,7 +15,13 @@ import {
   type UsageHistoryApi,
 } from "@kotoha/learner/ui";
 import type { DeletionScope, DeletionTarget } from "@kotoha/study/contract";
-import { SendHistory, StudyHistory, TodayStudy } from "@kotoha/study/ui";
+import {
+  SendHistory,
+  StudyHistory,
+  TodayStudy,
+  UsageRepair,
+  type UsageRepairApi,
+} from "@kotoha/study/ui";
 import { Electroview } from "electrobun/view";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -74,6 +80,12 @@ const usageHistoryApi: UsageHistoryApi = {
   retract: (observationId) => rpc.request["learner.retract"]({ observationId }),
 };
 
+const usageRepairApi: UsageRepairApi = {
+  parts: (usageId) => rpc.request["study.usageParts"]({ usageId }),
+  unmerge: (mergeId) => rpc.request["study.unmergeUsage"]({ mergeId }),
+  split: (usageId, split) => rpc.request["study.splitUsage"]({ usageId, split }),
+};
+
 const practiceApi: PracticeBoardApi = {
   board: () => rpc.request["learner.board"](),
   setStatus: (usageId, status) => rpc.request["learner.setStatus"]({ usageId, status }),
@@ -112,6 +124,7 @@ const tabs = [
 function App() {
   const [screen, setScreen] = useState<Screen>({ name: "today" });
   const [libraryVisit, setLibraryVisit] = useState(0);
+  const [usageChanges, setUsageChanges] = useState(0);
 
   const openSource = (s: KnowledgeSource) =>
     setScreen({
@@ -197,7 +210,19 @@ function App() {
           >
             ← {screen.from === "library" ? "ライブラリ" : "練習中・定着済み"}へ戻る
           </button>
-          <UsageHistory api={usageHistoryApi} usage={screen.usage} onOpenSource={openSource} />
+          <UsageHistory
+            key={`${screen.usage.id}:${usageChanges}`}
+            api={usageHistoryApi}
+            usage={screen.usage}
+            onOpenSource={openSource}
+          />
+          <UsageRepair
+            key={screen.usage.id}
+            api={usageRepairApi}
+            usage={screen.usage}
+            onChanged={() => setUsageChanges((n) => n + 1)}
+            onOpenUsage={(usage) => setScreen({ ...screen, usage })}
+          />
         </main>
       )}
       {screen.name === "source" && (
