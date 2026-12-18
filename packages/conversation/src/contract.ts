@@ -21,12 +21,22 @@ export const Utterance = z.object({
 });
 export type Utterance = z.infer<typeof Utterance>;
 
+export const Section = z.enum(["chat", "practice"]);
+export type Section = z.infer<typeof Section>;
+
 // The data-channel events the WebView forwards to the Host, plus the shortcut, which rides the same
-// ordered queue so it reaches the Host after the fragment it marks.
+// ordered queue so it reaches the Host after the fragment it marks. A section starts where GPT-Live
+// acknowledged the instructions that switched it (event_id and start_ms of that acknowledgement).
 export const RecordedEvent = z.discriminatedUnion("type", [
   TranscriptDelta,
   z.object({ type: z.literal("session.closed") }),
   z.object({ type: z.literal("bookmark.shortcut"), id: z.string().min(1), event_id: z.string() }),
+  z.object({
+    type: z.literal("section.started"),
+    event_id: z.string().min(1),
+    section: Section,
+    start_ms: z.number(),
+  }),
 ]);
 export type RecordedEvent = z.infer<typeof RecordedEvent>;
 
@@ -98,7 +108,8 @@ export const ConversationView = z.object({
   id: z.string(),
   settings: ConversationSettings,
   connections: z.array(LiveConnection),
-  utterances: z.array(Utterance),
+  // Each connection starts in chat.
+  utterances: z.array(Utterance.extend({ section: Section })),
   bookmarks: z.array(Bookmark),
 });
 export type ConversationView = z.infer<typeof ConversationView>;

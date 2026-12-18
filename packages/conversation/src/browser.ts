@@ -149,8 +149,13 @@ export class LiveCall {
     if (event.type === "session.started") this.update({ status: "live" });
     if (event.type === "session.closed") this.closed.resolve();
     const recorded = RecordedEvent.safeParse(event);
-    // Bookmarks come only from this app, never from the server.
-    if (!recorded.success || recorded.data.type === "bookmark.shortcut") return;
+    // Bookmarks and sections come only from this app, never from the server.
+    if (
+      !recorded.success ||
+      recorded.data.type === "bookmark.shortcut" ||
+      recorded.data.type === "section.started"
+    )
+      return;
     this.outbox.push(recorded.data);
     if (recorded.data.type !== "session.closed") {
       this.lastFragment = recorded.data.event_id;
