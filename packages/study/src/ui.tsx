@@ -2,18 +2,23 @@ import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor } from "@kotoha/note/ui";
 import { useEffect, useMemo, useState } from "react";
 
-import type { StudySession } from "./contract";
+import type { AnalysisRun, StudySession } from "./contract";
 
 export type StudyApi = {
   start(): Promise<StudySession>;
   history(): Promise<StudySession[]>;
   openNote(sessionId: string): Promise<DailyNote>;
   saveNote(sessionId: string, text: string): Promise<DailyNote>;
+  finish(sessionId: string): Promise<AnalysisRun | null>;
+  analysisRun(runId: string): Promise<AnalysisRun>;
 };
+
+const pollMs = 1000;
 
 export function TodayStudy({ api }: { api: StudyApi }) {
   const [sessions, setSessions] = useState<StudySession[]>([]);
   const [error, setError] = useState<string>();
+  const [run, setRun] = useState<AnalysisRun | null>();
 
   useEffect(() => {
     api.history().then(setSessions, (e: unknown) => setError(String(e)));
@@ -31,9 +36,26 @@ export function TodayStudy({ api }: { api: StudyApi }) {
 
   const start = () =>
     api.start().then(
-      (session) => setSessions((prev) => [session, ...prev]),
+      (session) => {
+        setSessions((prev) => [session, ...prev]);
+        setRun(undefined);
+      },
       (e: unknown) => setError(String(e)),
     );
+
+  const finish = () =>
+    current && api.finish(current.id).then(setRun, (e: unknown) => setError(String(e)));
+
+  const runId = run?.id;
+  const inProgress = run?.status === "pending" || run?.status === "running";
+  useEffect(() => {
+    if (!runId || !inProgress) return;
+    const timer = setInterval(
+      () => api.analysisRun(runId).then(setRun, (e: unknown) => setError(String(e))),
+      pollMs,
+    );
+    return () => clearInterval(timer);
+  }, [api, runId, inProgress]);
 
   return (
     <main className="mx-auto max-w-2xl p-8">
@@ -50,6 +72,15 @@ export function TodayStudy({ api }: { api: StudyApi }) {
         <section className="mt-8">
           <h2 className="mb-2 text-lg font-semibold">メモ（{current.date}）</h2>
           <DailyNoteEditor key={current.id} api={noteApi} />
+          <button
+            type="button"
+            onClick={finish}
+            disabled={inProgress}
+            className="mt-4 rounded-lg bg-gray-800 px-5 py-2 font-medium text-white hover:bg-gray-900 disabled:opacity-50"
+          >
+            学習を終える
+          </button>
+          {run !== undefined && <AnalysisStatus run={run} />}
         </section>
       )}
       <h2 className="mt-8 mb-2 text-lg font-semibold">これまでの学習</h2>
@@ -61,5 +92,21 @@ export function TodayStudy({ api }: { api: StudyApi }) {
         ))}
       </ul>
     </main>
+  );
+}
+
+function AnalysisStatus({ run }: { run: AnalysisRun | null }) {
+  const text =
+    run === null
+      ? "整理する新しい入力はありません"
+      : run.status === "failed"
+        ? `整理できませんでした: ${run.error}`
+        : run.status === "succeeded" && run.summary
+          ? `整理済み: 新規 ${run.summary.newItems}件・再登場 ${run.summary.reappearedItems}件・訂正 ${run.summary.corrections}か所`
+          : "整理中…";
+  return (
+    <p className="mt-2 text-sm text-gray-700" aria-live="polite">
+      {text}
+    </p>
   );
 }

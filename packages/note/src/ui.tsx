@@ -64,3 +64,27 @@ export function DailyNoteEditor({ api }: { api: DailyNoteApi }) {
     </div>
   );
 }
+
+export function NoteBlocksView({
+  note,
+  highlightBlockId,
+}: {
+  note: DailyNote;
+  highlightBlockId?: string;
+}) {
+  const highlighted = useRef<HTMLParagraphElement>(null);
+  useEffect(() => highlighted.current?.scrollIntoView({ block: "center" }), [highlightBlockId]);
+  return (
+    <article className="space-y-1 rounded-lg border border-gray-200 p-3 text-sm leading-relaxed">
+      {note.blocks.map((b) => (
+        <p
+          key={b.id}
+          ref={b.id === highlightBlockId ? highlighted : undefined}
+          className={b.id === highlightBlockId ? "rounded bg-yellow-100" : undefined}
+        >
+          {b.text || "\u00a0"}
+        </p>
+      ))}
+    </article>
+  );
+}
