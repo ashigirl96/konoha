@@ -11,10 +11,10 @@ import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, notInArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { AnalysisRun, StudySession } from "./contract";
+import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
 import { analysisRuns, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
@@ -34,11 +34,21 @@ export class StudyService {
       searchKnowledge: (query) => knowledge.search({ query }),
       getKnowledge: (id) => knowledge.get(id),
     };
+    // The queue that would have finished these died with the previous process.
+    db.update(analysisRuns)
+      .set({ status: "interrupted" })
+      .where(inArray(analysisRuns.status, ["pending", "running"]))
+      .run();
   }
 
   start(): StudySession {
     const at = this.now();
-    const session = { id: crypto.randomUUID(), date: localDate(at), startedAt: at.toISOString() };
+    const session = {
+      id: crypto.randomUUID(),
+      date: localDate(at),
+      startedAt: at.toISOString(),
+      endedAt: null,
+    };
     this.db.insert(studySessions).values(session).run();
     return session;
   }
@@ -52,14 +62,34 @@ export class StudyService {
     return this.note.save(this.session(sessionId).date, text);
   }
 
-  getHistory(): StudySession[] {
-    return this.db.select().from(studySessions).orderBy(desc(studySessions.startedAt)).all();
+  // Each session with its latest Analysis Run, so its status survives leaving the screen.
+  getHistory(): StudyHistoryEntry[] {
+    const { input: _, ...runColumns } = getTableColumns(analysisRuns);
+    const latestRuns = new Map(
+      this.db
+        .select(runColumns)
+        .from(analysisRuns)
+        .orderBy(sql`${analysisRuns}.rowid`)
+        .all()
+        .map((run) => [run.sessionId, run]),
+    );
+    return this.db
+      .select()
+      .from(studySessions)
+      .orderBy(desc(studySessions.startedAt))
+      .all()
+      .map((session) => ({ ...session, analysisRun: latestRuns.get(session.id) ?? null }));
   }
 
   // Fixes the note blocks added or changed since earlier runs of the day, then analyzes them in
   // the background. Returns null when there is nothing new to analyze.
   finish(sessionId: string): AnalysisRun | null {
     const { date } = this.session(sessionId);
+    this.db
+      .update(studySessions)
+      .set({ endedAt: this.now().toISOString() })
+      .where(eq(studySessions.id, sessionId))
+      .run();
     const note = this.note.get(date);
     const latest = this.db
       .select()
@@ -74,18 +104,57 @@ export class StudyService {
         .select({ input: analysisRuns.input })
         .from(analysisRuns)
         .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
-        .where(and(eq(studySessions.date, date), ne(analysisRuns.status, "failed")))
+        .where(
+          and(
+            eq(studySessions.date, date),
+            notInArray(analysisRuns.status, ["failed", "interrupted"]),
+          ),
+        )
         .all()
         .flatMap(({ input }) => input.noteBlocks.map(blockKey)),
     );
     const noteBlocks = note.blocks.filter((b) => b.text.trim() !== "" && !seen.has(blockKey(b)));
     if (noteBlocks.length === 0) return null;
 
+    return this.enqueue(sessionId, note.version, { date, noteBlocks });
+  }
+
+  // Analyzes a failed or interrupted run's saved input again under a new run ID.
+  retry(runId: string): AnalysisRun {
+    const run = this.runRow(runId);
+    const latest = this.db
+      .select()
+      .from(analysisRuns)
+      .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
+      .where(eq(studySessions.date, run.input.date))
+      .orderBy(desc(sql`${analysisRuns}.rowid`))
+      .get()!.analysis_runs;
+    if (latest.id !== run.id) {
+      if (latest.sessionId === run.sessionId && latest.noteVersion === run.noteVersion) {
+        return toRun(latest);
+      }
+      // A later finish on the same day already took these blocks back in.
+      throw new Error(`Analysis Run ${runId} was superseded by ${latest.id}`);
+    }
+    if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
+    return this.enqueue(run.sessionId, run.noteVersion, run.input);
+  }
+
+  getAnalysisRun(id: string): AnalysisRun {
+    return toRun(this.runRow(id));
+  }
+
+  // Resolves once every queued analysis has been saved or has failed.
+  idle(): Promise<void> {
+    return this.queue;
+  }
+
+  private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {
     const row = {
       id: crypto.randomUUID(),
       sessionId,
-      noteVersion: note.version,
-      input: { date, noteBlocks },
+      noteVersion,
+      input,
       status: "pending" as const,
       summary: null,
       error: null,
@@ -95,22 +164,22 @@ export class StudyService {
     return toRun(row);
   }
 
-  getAnalysisRun(id: string): AnalysisRun {
-    const row = this.db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
-    if (!row) throw new Error(`Unknown Analysis Run: ${id}`);
-    return toRun(row);
-  }
-
-  // Resolves once every queued analysis has been saved or has failed.
-  idle(): Promise<void> {
-    return this.queue;
-  }
-
   private async analyze(runId: string, input: AnalysisInput): Promise<void> {
-    const setRun = (values: Partial<typeof analysisRuns.$inferInsert>, db = this.db) =>
-      db.update(analysisRuns).set(values).where(eq(analysisRuns.id, runId)).run();
+    // Moves the run on only from the expected status, so a run another process has since marked
+    // interrupted (and retried) can never land its result.
+    const advance = (
+      from: AnalysisRun["status"],
+      values: Partial<typeof analysisRuns.$inferInsert>,
+      db = this.db,
+    ) =>
+      db
+        .update(analysisRuns)
+        .set(values)
+        .where(and(eq(analysisRuns.id, runId), eq(analysisRuns.status, from)))
+        .returning({ id: analysisRuns.id })
+        .all().length === 1;
+    if (!advance("pending", { status: "running" })) return;
     try {
-      setRun({ status: "running" });
       const result = AnalysisResult.parse(await this.analyzer.analyze(input, this.lookup));
       this.db.transaction((tx) => {
         const { created, reappeared } = this.knowledge.record(
@@ -121,17 +190,25 @@ export class StudyService {
           })),
         );
         const corrections = result.knowledge.filter((f) => f.correction).length;
-        setRun(
+        const saved = advance(
+          "running",
           {
             status: "succeeded",
             summary: { newItems: created, reappearedItems: reappeared, corrections },
           },
           tx,
         );
+        if (!saved) throw new Error(`Analysis Run ${runId} is no longer running`);
       });
     } catch (e) {
-      setRun({ status: "failed", error: e instanceof Error ? e.message : String(e) });
+      advance("running", { status: "failed", error: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  private runRow(id: string) {
+    const row = this.db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
+    if (!row) throw new Error(`Unknown Analysis Run: ${id}`);
+    return row;
   }
 
   private session(id: string): StudySession {
@@ -150,7 +227,7 @@ function toKnowledgeSource(input: AnalysisInput, source: Source): KnowledgeSourc
   return { date: input.date, blockId: block.id, excerpt: block.text };
 }
 
-function toRun(row: typeof analysisRuns.$inferSelect): AnalysisRun {
+function toRun(row: Omit<typeof analysisRuns.$inferSelect, "input">): AnalysisRun {
   const { id, sessionId, noteVersion, status, summary, error } = row;
   return { id, sessionId, noteVersion, status, summary, error };
 }
