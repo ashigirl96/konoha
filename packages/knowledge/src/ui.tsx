@@ -4,6 +4,8 @@ import type { KnowledgeItem, KnowledgeKind, KnowledgeSource, Usage } from "./con
 
 export type LibraryApi = {
   search(kind: KnowledgeKind, query: string): Promise<KnowledgeItem[]>;
+  deletionImpact(itemId: string): Promise<{ sources: number; usages: number }>;
+  delete(itemId: string): Promise<void>;
 };
 
 const pages: { kind: KnowledgeKind; label: string }[] = [
@@ -28,6 +30,7 @@ export function Library({
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<KnowledgeItem[]>();
   const [error, setError] = useState<string>();
+  const [deleted, setDeleted] = useState(0);
 
   useEffect(() => {
     let current = true;
@@ -38,7 +41,7 @@ export function Library({
     return () => {
       current = false;
     };
-  }, [api, kind, query]);
+  }, [api, kind, query, deleted]);
 
   return (
     <section>
@@ -70,13 +73,21 @@ export function Library({
           <li key={item.id} className="rounded-lg border border-gray-200 p-3">
             <div className="flex items-start justify-between gap-2">
               <p className="font-semibold">{item.headword}</p>
-              <button
-                type="button"
-                onClick={() => onReview(item)}
-                className="shrink-0 rounded-lg border border-indigo-300 px-2 text-xs text-indigo-700 hover:bg-indigo-50"
-              >
-                復習する
-              </button>
+              <div className="flex shrink-0 items-start gap-2">
+                <button
+                  type="button"
+                  onClick={() => onReview(item)}
+                  className="shrink-0 rounded-lg border border-indigo-300 px-2 text-xs text-indigo-700 hover:bg-indigo-50"
+                >
+                  復習する
+                </button>
+                <DeleteItem
+                  api={api}
+                  item={item}
+                  onDeleted={() => setDeleted((n) => n + 1)}
+                  onError={(e) => setError(String(e))}
+                />
+              </div>
             </div>
             <p className="text-sm text-gray-700">{item.meaning}</p>
             {item.examples.map((ex) => (
@@ -117,5 +128,48 @@ export function Library({
         ))}
       </ul>
     </section>
+  );
+}
+
+// Asks first, showing what the item is linked to; the usage, sources and history themselves stay.
+function DeleteItem({
+  api,
+  item,
+  onDeleted,
+  onError,
+}: {
+  api: LibraryApi;
+  item: KnowledgeItem;
+  onDeleted(): void;
+  onError(e: unknown): void;
+}) {
+  const [impact, setImpact] = useState<{ sources: number; usages: number }>();
+  if (!impact)
+    return (
+      <button
+        type="button"
+        onClick={() => api.deletionImpact(item.id).then(setImpact, onError)}
+        className="text-xs text-gray-500 hover:text-red-700"
+      >
+        削除
+      </button>
+    );
+  return (
+    <div role="alertdialog" aria-label={`${item.headword} を削除`} className="text-right text-xs">
+      <p>
+        この項目と、出典 {impact.sources} 件・用法 {impact.usages}{" "}
+        件との関連付けを外します。用法・元の会話・メモ・復習履歴は残ります。
+      </p>
+      <button
+        type="button"
+        onClick={() => api.delete(item.id).then(onDeleted, onError)}
+        className="mt-1 mr-2 rounded bg-red-700 px-2 py-0.5 text-white"
+      >
+        削除する
+      </button>
+      <button type="button" onClick={() => setImpact(undefined)} className="text-gray-600">
+        やめる
+      </button>
+    </div>
   );
 }

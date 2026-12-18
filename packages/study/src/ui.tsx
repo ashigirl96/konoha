@@ -4,7 +4,16 @@ import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor, NoteBlocksView } from "@kotoha/note/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AnalysisRun, AnalysisSummary, StudyHistoryEntry, StudySession } from "./contract";
+import type {
+  AnalysisRun,
+  AnalysisSummary,
+  DeletionImpact,
+  DeletionScope,
+  DeletionTarget,
+  ExternalSend,
+  StudyHistoryEntry,
+  StudySession,
+} from "./contract";
 
 export type StudyApi = {
   start(): Promise<StudySession>;
@@ -164,6 +173,8 @@ export type HistoryApi = {
   history(): Promise<StudySession[]>;
   note(date: string): Promise<DailyNote>;
   conversation(sessionId: string): Promise<ConversationView | null>;
+  deletionImpact(target: DeletionTarget): Promise<DeletionImpact>;
+  delete(target: DeletionTarget, scope: DeletionScope): Promise<DeletionImpact>;
 };
 
 type Day = { note: DailyNote; conversations: { session: StudySession; view: ConversationView }[] };
@@ -182,10 +193,39 @@ export function StudyHistory({
   const [selected, setSelected] = useState(date);
   const [day, setDay] = useState<Day>();
   const [error, setError] = useState<string>();
+  const [deleting, setDeleting] = useState<{ target: DeletionTarget; impact: DeletionImpact }>();
+  const [deleted, setDeleted] = useState(0);
 
   useEffect(() => {
     api.history().then(setSessions, (e: unknown) => setError(String(e)));
-  }, [api]);
+  }, [api, deleted]);
+  const confirm = (target: DeletionTarget) =>
+    deleting &&
+    JSON.stringify(deleting.target) === JSON.stringify(target) && (
+      <ConfirmDeletion
+        api={api}
+        {...deleting}
+        onDone={(done) => {
+          setDeleting(undefined);
+          if (done) setDeleted((n) => n + 1);
+        }}
+        onError={(e) => setError(String(e))}
+      />
+    );
+  const deleteButton = (target: DeletionTarget, label: string) => (
+    <button
+      type="button"
+      onClick={() =>
+        api.deletionImpact(target).then(
+          (impact) => setDeleting({ target, impact }),
+          (e: unknown) => setError(String(e)),
+        )
+      }
+      className="ml-2 text-xs font-normal text-gray-500 hover:text-red-700"
+    >
+      {label}
+    </button>
+  );
 
   const dates = [...new Set(sessions.map((s) => s.date))];
   const shown = selected ?? dates[0];
@@ -237,12 +277,19 @@ export function StudyHistory({
             <article key={session.id} className="mb-6 rounded-lg border border-gray-200 p-3">
               <h2 className="mb-2 font-semibold">
                 会話 {i + 1}（{new Date(session.startedAt).toLocaleTimeString()} 開始）
+                {deleteButton({ type: "conversation", sessionId: session.id }, "この会話を削除")}
               </h2>
+              {confirm({ type: "conversation", sessionId: session.id })}
               <ConversationSettingsSummary settings={view.settings} />
               <ConversationLog view={view} highlightId={highlightId} />
             </article>
           ))}
-          <h2 className="mb-2 font-semibold">メモ（{day.note.date}）</h2>
+          <h2 className="mb-2 font-semibold">
+            メモ（{day.note.date}）
+            {day.note.blocks.length > 0 &&
+              deleteButton({ type: "note", date: day.note.date }, "このメモを削除")}
+          </h2>
+          {confirm({ type: "note", date: day.note.date })}
           {day.note.blocks.length > 0 ? (
             <NoteBlocksView note={day.note} highlightBlockId={highlightId} />
           ) : (
@@ -250,6 +297,140 @@ export function StudyHistory({
           )}
         </>
       )}
+    </section>
+  );
+}
+
+// Shows what the deletion reaches before doing it, and lets the learner also delete the same
+// sentence where it is left in review items or other notes.
+function ConfirmDeletion({
+  api,
+  target,
+  impact,
+  onDone,
+  onError,
+}: {
+  api: HistoryApi;
+  target: DeletionTarget;
+  impact: DeletionImpact;
+  onDone(deleted: boolean): void;
+  onError(e: unknown): void;
+}) {
+  const [itemIds, setItemIds] = useState<string[]>([]);
+  const [blockIds, setBlockIds] = useState<string[]>([]);
+  const toggle = (ids: string[], id: string) =>
+    ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+  const run = () =>
+    api
+      .delete(target, {
+        itemIds,
+        noteBlocks: impact.sameText.noteBlocks.filter((b) => blockIds.includes(b.blockId)),
+      })
+      .then(() => onDone(true), onError);
+  const { items, noteBlocks } = impact.sameText;
+  return (
+    <div role="alertdialog" className="mb-3 rounded border border-red-300 bg-red-50 p-3 text-sm">
+      <p>
+        {target.type === "conversation" ? "この会話" : "このメモ"}
+        の原文と、整理に使った入力の写しを削除します。出典 {impact.sources} 件が外れ、復習項目{" "}
+        {impact.items} 件と学習の記録 {impact.observations} 件に影響します。根拠がなくなる記録{" "}
+        {impact.excludedObservations} 件は集計から外れます。
+      </p>
+      {items.length + noteBlocks.length > 0 && (
+        <fieldset className="mt-2">
+          <legend>同じ文が残っています。あわせて削除するものを選べます。</legend>
+          {items.map((i) => (
+            <label key={i.id} className="block">
+              <input
+                type="checkbox"
+                checked={itemIds.includes(i.id)}
+                onChange={() => setItemIds(toggle(itemIds, i.id))}
+              />{" "}
+              復習項目: {i.headword}
+            </label>
+          ))}
+          {noteBlocks.map((b) => (
+            <label key={b.blockId} className="block">
+              <input
+                type="checkbox"
+                checked={blockIds.includes(b.blockId)}
+                onChange={() => setBlockIds(toggle(blockIds, b.blockId))}
+              />{" "}
+              {b.date} のメモ: {b.text}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <button
+        type="button"
+        onClick={run}
+        className="mt-2 mr-2 rounded bg-red-700 px-3 py-1 text-white"
+      >
+        削除する
+      </button>
+      <button type="button" onClick={() => onDone(false)} className="text-gray-700">
+        やめる
+      </button>
+    </div>
+  );
+}
+
+export type SendHistoryApi = {
+  sends(): Promise<ExternalSend[]>;
+  delete(ids: string[]): Promise<void>;
+};
+
+const destinations = { openai: "OpenAI（GPT-Live）", anthropic: "Anthropic（Claude）" };
+
+function scopeText({ scope }: ExternalSend) {
+  if (scope.kind === "liveSession") return `${scope.date} の会話: 会話の設定と通話の音声`;
+  return `${scope.date} の整理: メモ ${scope.noteBlocks} 件・発言 ${scope.utterances} 件・星 ${scope.bookmarks} 件と、照合のための過去の学習`;
+}
+
+export function SendHistory({ api }: { api: SendHistoryApi }) {
+  const [sends, setSends] = useState<ExternalSend[]>([]);
+  const [error, setError] = useState<string>();
+  const load = useCallback(
+    () => api.sends().then(setSends, (e: unknown) => setError(String(e))),
+    [api],
+  );
+  useEffect(() => {
+    load();
+  }, [load]);
+  const remove = (ids: string[]) => api.delete(ids).then(load, (e: unknown) => setError(String(e)));
+
+  return (
+    <section>
+      <p className="mb-2 text-sm text-gray-700">
+        外部のサービスへ送った日時・送信先・対象を記録しています。送った本文や API
+        キーは記録しません。ここで削除しても、送信先のサービス側の記録と、作成済みのバックアップや書き出したファイルには反映されません。
+      </p>
+      {error && <p className="text-red-600">{error}</p>}
+      {sends.length === 0 ? (
+        <p className="text-sm text-gray-500">送信履歴はありません</p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => remove(sends.map((s) => s.id))}
+          className="mb-2 rounded border border-gray-400 px-2 text-sm hover:bg-gray-100"
+        >
+          すべて削除
+        </button>
+      )}
+      <ul className="space-y-1">
+        {sends.map((s) => (
+          <li key={s.id} className="text-sm text-gray-700">
+            {new Date(s.sentAt).toLocaleString()}・{destinations[s.destination]}・{scopeText(s)}
+            <button
+              type="button"
+              onClick={() => remove([s.id])}
+              className="ml-2 text-xs text-gray-500 hover:text-red-700"
+            >
+              削除
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

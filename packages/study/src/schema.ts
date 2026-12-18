@@ -1,7 +1,7 @@
 import type { AnalysisInput } from "@kotoha/analysis/contract";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import type { AnalysisRun, AnalysisSummary } from "./contract";
+import type { AnalysisRun, AnalysisSummary, ExternalSend } from "./contract";
 
 export const studySessions = sqliteTable("study_sessions", {
   id: text("id").primaryKey(),
@@ -21,4 +21,11 @@ export const analysisRuns = sqliteTable("analysis_runs", {
   status: text("status").$type<AnalysisRun["status"]>().notNull(),
   summary: text("summary", { mode: "json" }).$type<AnalysisSummary>(),
   error: text("error"),
+});
+
+export const externalSends = sqliteTable("external_sends", {
+  id: text("id").primaryKey(),
+  sentAt: text("sent_at").notNull(),
+  destination: text("destination").$type<ExternalSend["destination"]>().notNull(),
+  scope: text("scope", { mode: "json" }).$type<ExternalSend["scope"]>().notNull(),
 });

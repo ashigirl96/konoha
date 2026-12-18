@@ -30,3 +30,12 @@ export const knowledgeItemUsages = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.itemId, t.usageId] })],
 );
+
+// What re-analysis needs to keep a deleted item from coming back, without keeping its text.
+export const deletedKnowledgeItems = sqliteTable("deleted_knowledge_items", {
+  id: text("id").primaryKey(),
+  // A hash of the kind and headword, so a new finding of the same item can be recognized.
+  match: text("match").notNull(),
+  // The note block and utterance IDs it rested on.
+  sourceIds: text("source_ids", { mode: "json" }).$type<string[]>().notNull(),
+});

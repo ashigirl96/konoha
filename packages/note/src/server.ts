@@ -28,6 +28,30 @@ export class NoteService {
     });
   }
 
+  // Runs inside the caller's transaction; without blockIds the whole page goes. The version still
+  // moves on, so a page written again afterwards is never taken for one already analyzed.
+  removeBlocks(tx: BunSQLiteDatabase, date: string, blockIds?: Set<string>) {
+    const current = this.read(tx, date);
+    const blocks = blockIds ? current.blocks.filter((b) => !blockIds.has(b.id)) : [];
+    if (blocks.length === current.blocks.length) return;
+    tx.update(dailyNotes)
+      .set({ blocks, version: current.version + 1 })
+      .where(eq(dailyNotes.date, date))
+      .run();
+  }
+
+  // Blocks on any page that read the same as one of the sentences.
+  blocksWithSameText(same: (text: string) => boolean) {
+    return this.db
+      .select()
+      .from(dailyNotes)
+      .orderBy(dailyNotes.date)
+      .all()
+      .flatMap(({ date, blocks }) =>
+        blocks.filter((b) => same(b.text)).map((b) => ({ date, blockId: b.id, text: b.text })),
+      );
+  }
+
   private read(db: BunSQLiteDatabase, date: string): DailyNote {
     const row = db.select().from(dailyNotes).where(eq(dailyNotes.date, date)).get();
     return row ?? { date, blocks: [], version: 0 };
