@@ -34,6 +34,9 @@
             "corrected": "I asked my neighbor for help.",
             "reason": "頼む相手は ask の直後に置く"
           }
+        ],
+        "usages": [
+          { "id": "usage-ask", "pattern": "ask someone for something", "meaning": "人に何かを頼む" }
         ]
       }
     ],
@@ -42,6 +45,7 @@
   "checks": [
     { "existingItemId": "k-ask" },
     { "corrections": 0 },
-    { "needs": "自発使用を1回記録する（学習の出来事が要る）" }
+    { "existingUsageId": "usage-ask" },
+    { "spontaneous": 1 }
   ]
 }

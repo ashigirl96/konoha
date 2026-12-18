@@ -1,7 +1,7 @@
 {
   "area": "extraction",
   "situation": "同じ誤りが会話、星、メモにある",
-  "expected": "根拠を3つ残し、つまずきは1回だけ数える。",
+  "expected": "発言とメモを1つの出来事の根拠にし、つまずきは1回だけ数える（星はアプリが根拠に足す）。",
   "input": {
     "date": "2026-12-18",
     "noteBlocks": [
@@ -21,12 +21,14 @@
         "possiblyIncomplete": false
       }
     ],
-    "bookmarks": [{ "utteranceId": "u1" }]
+    "bookmarks": [{ "id": "s1", "utteranceId": "u1" }]
   },
   "past": { "knowledge": [], "previousSessions": [] },
   "checks": [
     { "corrections": 1 },
     { "cites": ["u1", "b1"] },
-    { "needs": "星を3つ目の根拠として残す（星の入力が要る）" }
+    { "stumbles": 1 },
+    { "observed": { "cites": "u1", "outcome": "mistaken" } },
+    { "observed": { "cites": "b1", "outcome": "mistaken" } }
   ]
 }

@@ -17,7 +17,7 @@ ANTHROPIC_API_KEY=sk-ant-... KOTOHA_EVAL_MODEL=claude-opus-5-5 bun run --cwd pac
 
 各評価例の `checks` を `judge.ts` で判定する。
 
-- `pass` / `fail`: 今の整理結果の形で確かめられる判定（訂正の原文と修正例、訂正の数、既存項目への関連付け、出典の ID）。
-- `unchecked`: 学習の出来事や星など、整理結果がまだ持たない判定。`needs` に期待する内容を書いておき、結果の形が揃ったら判定に置き換える。
+- `pass` / `fail`: 今の整理結果の形で確かめられる判定（訂正の原文と修正例、訂正の数、既存の項目と用法への関連付け、出典の ID、学習の出来事の結果・助け・言い直し、つまずきと自発使用の数）。
+- `unchecked`: 整理結果がまだ持たない判定。`needs` に期待する内容を書いておき、結果の形が揃ったら判定に置き換える。
 
 指示文を変えたら `src/prompt.ts` の `ANALYSIS_PROMPT_VERSION` を上げる。

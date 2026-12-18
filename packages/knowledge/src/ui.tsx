@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { KnowledgeItem, KnowledgeKind, KnowledgeSource } from "./contract";
+import type { KnowledgeItem, KnowledgeKind, KnowledgeSource, Usage } from "./contract";
 
 export type LibraryApi = {
   search(kind: KnowledgeKind, query: string): Promise<KnowledgeItem[]>;
@@ -16,9 +16,11 @@ const pages: { kind: KnowledgeKind; label: string }[] = [
 export function Library({
   api,
   onOpenSource,
+  onOpenUsage,
 }: {
   api: LibraryApi;
   onOpenSource(source: KnowledgeSource): void;
+  onOpenUsage(usage: Usage): void;
 }) {
   const [kind, setKind] = useState<KnowledgeKind>("word");
   const [query, setQuery] = useState("");
@@ -76,6 +78,16 @@ export function Library({
                 <s className="text-gray-500">{c.original}</s> → {c.corrected}
                 <span className="text-gray-600">（{c.reason}）</span>
               </p>
+            ))}
+            {item.usages.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => onOpenUsage(u)}
+                className="mt-1 mr-2 rounded-full border border-indigo-300 px-2 text-xs text-indigo-700 hover:bg-indigo-50"
+              >
+                用法: {u.pattern}
+              </button>
             ))}
             <ul className="mt-2 space-y-1">
               {item.sources.map((s) => (

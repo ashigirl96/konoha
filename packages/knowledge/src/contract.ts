@@ -17,10 +17,16 @@ export const KnowledgeSource = z.union([
     date: z.iso.date(),
     sessionId: z.string(),
     utteranceId: z.string(),
+    // Set when this evidence is the learner's bookmark on the utterance.
+    bookmarkId: z.string().optional(),
     excerpt: z.string(),
   }),
 ]);
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>;
+
+// One sense of an expression; several items can practice the same usage.
+export const Usage = z.object({ id: z.string(), pattern: z.string(), meaning: z.string() });
+export type Usage = z.infer<typeof Usage>;
 
 export const KnowledgeItem = z.object({
   id: z.string(),
@@ -30,10 +36,12 @@ export const KnowledgeItem = z.object({
   examples: z.array(z.string()),
   corrections: z.array(Correction),
   sources: z.array(KnowledgeSource),
+  usages: z.array(Usage),
 });
 export type KnowledgeItem = z.infer<typeof KnowledgeItem>;
 
-export type NewKnowledge = Omit<KnowledgeItem, "id" | "corrections"> & {
+export type NewKnowledge = Omit<KnowledgeItem, "id" | "corrections" | "usages"> & {
+  usageIds: string[];
   existingItemId?: string;
   correction?: Correction;
 };

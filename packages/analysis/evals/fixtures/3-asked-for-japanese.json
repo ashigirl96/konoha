@@ -22,8 +22,5 @@
     ]
   },
   "past": { "knowledge": [], "previousSessions": [] },
-  "checks": [
-    { "corrections": 0 },
-    { "needs": "説明の依頼をつまずきや苦手表現として記録しない判定（学習の出来事が要る）" }
-  ]
+  "checks": [{ "corrections": 0 }, { "stumbles": 0 }]
 }

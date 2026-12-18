@@ -35,6 +35,8 @@
       }
     },
     { "cites": ["u1"] },
-    { "needs": "誘導後の成功を別の出来事として残し、自発使用を0回とする判定（学習の出来事が要る）" }
+    { "observed": { "cites": "u1", "outcome": "mistaken" } },
+    { "observed": { "cites": "u3", "outcome": "used", "support": "hint", "retry": true } },
+    { "spontaneous": 0 }
   ]
 }
