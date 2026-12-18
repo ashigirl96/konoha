@@ -7,15 +7,26 @@ import {
   type LearningLookup,
   type Source,
 } from "@kotoha/analysis/contract";
-import { isBookmarkCommand } from "@kotoha/conversation/contract";
+import { type ConversationView, isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
-import type { KnowledgeSource } from "@kotoha/knowledge/contract";
+import type { Correction, KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { SelfAssessment } from "@kotoha/learner/contract";
 import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
-import { and, desc, eq, getTableColumns, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import type {
@@ -24,10 +35,11 @@ import type {
   DeletionScope,
   DeletionTarget,
   ExternalSend,
+  HeldFragment,
   StudyHistoryEntry,
   StudySession,
 } from "./contract";
-import { analysisRuns, externalSends, studySessions } from "./schema";
+import { analysisRuns, externalSends, heldFragments, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
 
@@ -73,7 +85,7 @@ export class StudyService {
 
   // Each session with its latest Analysis Run, so its status survives leaving the screen.
   getHistory(): StudyHistoryEntry[] {
-    const { input: _, ...runColumns } = getTableColumns(analysisRuns);
+    const { input: _, reanalyzes: __, ...runColumns } = getTableColumns(analysisRuns);
     const latestRuns = new Map(
       this.db
         .select(runColumns)
@@ -87,7 +99,27 @@ export class StudyService {
       .from(studySessions)
       .orderBy(desc(studySessions.startedAt))
       .all()
-      .map((session) => ({ ...session, analysisRun: latestRuns.get(session.id) ?? null }));
+      .map((session) => ({
+        ...session,
+        analysisRun: latestRuns.get(session.id) ?? null,
+        held: this.heldOf(session.id),
+      }));
+  }
+
+  // What the session's runs left unsettled, oldest first.
+  private heldOf(sessionId: string): HeldFragment[] {
+    return this.db
+      .select({
+        id: heldFragments.id,
+        reason: heldFragments.reason,
+        excerpt: heldFragments.excerpt,
+        sources: heldFragments.sources,
+      })
+      .from(heldFragments)
+      .innerJoin(analysisRuns, eq(heldFragments.runId, analysisRuns.id))
+      .where(and(eq(analysisRuns.sessionId, sessionId), isNull(heldFragments.settledByRunId)))
+      .orderBy(sql`${heldFragments}.rowid`)
+      .all();
   }
 
   // Fixes the note blocks and utterances added or changed since earlier runs of the day, then
@@ -101,14 +133,7 @@ export class StudyService {
       .run();
     const note = this.note.get(date);
     const conversation = this.conversation.get(sessionId);
-    const utterances = (conversation?.utterances ?? [])
-      .filter((u) => !isBookmarkCommand(u))
-      .map(({ id, speaker, text, possiblyIncomplete }) => ({
-        id,
-        speaker,
-        text,
-        possiblyIncomplete,
-      }));
+    const utterances = analyzable(conversation);
     const sessionRuns = this.db
       .select()
       .from(analysisRuns)
@@ -124,18 +149,42 @@ export class StudyService {
     const isNew = (b: { id: string; text: string }) =>
       b.text.trim() !== "" && !covered.has(inputKey(b));
     const fresh = utterances.filter(isNew);
-    const given = new Set(fresh.map((u) => u.id));
     const input = {
       date,
       noteBlocks: note.blocks.filter(isNew),
       utterances: fresh,
-      bookmarks: (conversation?.bookmarks ?? [])
-        .filter((b) => given.has(b.utteranceId))
-        .map(({ id, utteranceId }) => ({ id, utteranceId })),
+      bookmarks: bookmarksOn(conversation, fresh),
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) return null;
 
     return this.enqueue(sessionId, note.version, input);
+  }
+
+  // Analyzes the session's held fragments again as they read now, together with whatever was
+  // added since; null when nothing is held.
+  reanalyzeHeld(sessionId: string): AnalysisRun | null {
+    const held = this.heldOf(sessionId);
+    if (held.length === 0) return null;
+    const { date } = this.session(sessionId);
+    const cited = new Set(held.flatMap((h) => h.sources.map(sourceId)));
+    const covered = this.coveredInputs(date);
+    const wanted = (b: { id: string; text: string }) =>
+      b.text.trim() !== "" && (cited.has(b.id) || !covered.has(inputKey(b)));
+    const note = this.note.get(date);
+    const conversation = this.conversation.get(sessionId);
+    const utterances = analyzable(conversation).filter(wanted);
+    const input = {
+      date,
+      noteBlocks: note.blocks.filter(wanted),
+      utterances,
+      bookmarks: bookmarksOn(conversation, utterances),
+    };
+    return this.enqueue(
+      sessionId,
+      note.version,
+      input,
+      held.map((h) => h.id),
+    );
   }
 
   // Analyzes a failed or interrupted run's saved input again under a new run ID, leaving out
@@ -144,7 +193,14 @@ export class StudyService {
     const run = this.runRow(runId);
     if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
     const covered = this.coveredInputs(run.input.date);
-    const isNew = (b: { id: string; text: string }) => !covered.has(inputKey(b));
+    const reanalyzes = run.reanalyzes ?? [];
+    const stillHeld = new Set(
+      this.heldOf(run.sessionId)
+        .filter((h) => reanalyzes.includes(h.id))
+        .flatMap((h) => h.sources.map(sourceId)),
+    );
+    const isNew = (b: { id: string; text: string }) =>
+      stillHeld.has(b.id) || !covered.has(inputKey(b));
     const utterances = utterancesOf(run.input).filter(isNew);
     const kept = new Set(utterances.map((u) => u.id));
     const input = {
@@ -160,7 +216,39 @@ export class StudyService {
       if (!first) return toRun(run);
       return toRun(covered.get(inputKey(first))!);
     }
-    return this.enqueue(run.sessionId, run.noteVersion, input);
+    return this.enqueue(run.sessionId, run.noteVersion, input, reanalyzes);
+  }
+
+  // Stars or unstars a line; once it has been analyzed, the exchange around it is reviewed again so
+  // its evidence follows the star. Returns that review, or null when the line awaits analysis anyway.
+  setBookmark(utteranceId: string, on: boolean): AnalysisRun | null {
+    this.conversation.setBookmark(utteranceId, on);
+    const run = this.db
+      .select({ sessionId: analysisRuns.sessionId, input: analysisRuns.input })
+      .from(analysisRuns)
+      .where(notInArray(analysisRuns.status, ["failed", "interrupted"]))
+      .all()
+      .find(({ input }) => utterancesOf(input).some((u) => u.id === utteranceId));
+    if (!run) return null;
+    const conversation = this.conversation.get(run.sessionId);
+    const lines = analyzable(conversation);
+    const at = lines.findIndex((u) => u.id === utteranceId);
+    // shortcut: a fixed window of the turns around the line, widen it if reviews misjudge the help given.
+    const utterances = lines.slice(Math.max(0, at - 3), at + 2);
+    return this.enqueue(run.sessionId, this.note.get(run.input.date).version, {
+      date: run.input.date,
+      noteBlocks: [],
+      utterances,
+      bookmarks: bookmarksOn(conversation, utterances),
+    });
+  }
+
+  // Takes back a correction together with the stumbles it stood for.
+  retractCorrection(itemId: string, correction: Correction) {
+    this.db.transaction((tx) => {
+      const { usageIds, sources } = this.knowledge.retractCorrection(tx, itemId, correction);
+      this.learner.retractMistakes(tx, usageIds, new Set(sources.map(sourceId)));
+    });
   }
 
   // What delete would remove, worked out by deleting inside a transaction that is rolled back.
@@ -218,6 +306,15 @@ export class StudyService {
     this.knowledge.delete(tx, scope.itemIds);
     const items = this.knowledge.forgetSources(tx, gone);
     const history = this.learner.forgetSources(tx, gone);
+    // A held fragment quotes its sources, so it goes with any of them.
+    const heldGone = tx
+      .select()
+      .from(heldFragments)
+      .all()
+      .filter((h) => h.sources.some(gone))
+      .map((h) => h.id);
+    if (heldGone.length > 0)
+      tx.delete(heldFragments).where(inArray(heldFragments.id, heldGone)).run();
     // The saved analysis input is the last copy; retries and running analyses read it back.
     for (const run of runs) {
       const said = !sessionGone(run.sessionId);
@@ -310,7 +407,12 @@ export class StudyService {
     );
   }
 
-  private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {
+  private enqueue(
+    sessionId: string,
+    noteVersion: number,
+    input: AnalysisInput,
+    reanalyzes: string[] = [],
+  ): AnalysisRun {
     const row = {
       id: crypto.randomUUID(),
       sessionId,
@@ -319,13 +421,19 @@ export class StudyService {
       status: "pending" as const,
       summary: null,
       error: null,
+      reanalyzes,
     };
     this.db.insert(analysisRuns).values(row).run();
-    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input));
+    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input, reanalyzes));
     return toRun(row);
   }
 
-  private async analyze(runId: string, sessionId: string, input: AnalysisInput): Promise<void> {
+  private async analyze(
+    runId: string,
+    sessionId: string,
+    input: AnalysisInput,
+    reanalyzes: string[],
+  ): Promise<void> {
     // Moves the run on only from the expected status, so a run another process has since marked
     // interrupted (and retried) can never land its result.
     const advance = (
@@ -354,11 +462,15 @@ export class StudyService {
       );
       const cutOff = new Set(input.utterances.filter((u) => u.possiblyIncomplete).map((u) => u.id));
       // An utterance cut off by a dropped call is unfinished, not wrong.
+      const onlyCutOff = (sources: Source[]) =>
+        sources.every((s) => s.type === "utterance" && cutOff.has(s.utteranceId));
       const findings = result.knowledge.map((finding) =>
-        finding.sources.every((s) => s.type === "utterance" && cutOff.has(s.utteranceId))
-          ? { ...finding, correction: undefined }
-          : finding,
+        onlyCutOff(finding.sources) ? { ...finding, correction: undefined } : finding,
       );
+      const unfinished = result.observations.filter(
+        (o) => o.outcome === "mistaken" && onlyCutOff(o.sources),
+      );
+      const observations = withoutObservations(result.observations, unfinished);
       this.db.transaction((tx) => {
         // Read back inside the transaction: whatever was deleted meanwhile is gone from it.
         const left = this.runRow(runId, tx).input;
@@ -383,7 +495,7 @@ export class StudyService {
         const { created, reappeared } = this.knowledge.record(tx, filed);
         const { hintRetries, noEnglish } = this.learner.record(
           tx,
-          result.observations.map(({ usageKey, intent, scene, sources, ...o }) => {
+          observations.map(({ usageKey, intent, scene, sources, ...o }) => {
             const cited = withBookmarks(input, cite(sources));
             // Kept without evidence rather than dropped, so later retries still point at it.
             const evidenced = cited.length > 0;
@@ -398,7 +510,23 @@ export class StudyService {
               sources: cited,
             };
           }),
+          new Set([...input.noteBlocks, ...input.utterances].map((b) => b.id)),
         );
+        if (reanalyzes.length > 0)
+          tx.update(heldFragments)
+            .set({ settledByRunId: runId })
+            .where(and(inArray(heldFragments.id, reanalyzes), isNull(heldFragments.settledByRunId)))
+            .run();
+        const held = [
+          ...(result.held ?? []),
+          ...unfinished.map((o) => ({ reason: "incomplete", excerpt: "", sources: o.sources })),
+        ].flatMap(({ sources, ...h }) => {
+          const cited = cite(sources);
+          if (cited.length === 0) return [];
+          const excerpt = h.excerpt || cited.map((s) => s.excerpt).join(" / ");
+          return [{ ...h, excerpt, id: crypto.randomUUID(), runId, sources: cited }];
+        });
+        if (held.length > 0) tx.insert(heldFragments).values(held).run();
         const corrections = filed.filter((f) => f.correction).length;
         const saved = advance(
           "running",
@@ -468,6 +596,41 @@ const excerpt = { blocks: 5, chars: 200 };
 const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
 // Runs saved before conversations were analyzed have no utterances.
 const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
+
+// Bookmark commands are how the learner starred a line, not something they said to learn from.
+function analyzable(conversation: ConversationView | undefined): AnalysisInput["utterances"] {
+  return (conversation?.utterances ?? [])
+    .filter((u) => !isBookmarkCommand(u))
+    .map(({ id, speaker, text, possiblyIncomplete }) => ({
+      id,
+      speaker,
+      text,
+      possiblyIncomplete,
+    }));
+}
+
+function bookmarksOn(
+  conversation: ConversationView | undefined,
+  utterances: { id: string }[],
+): AnalysisInput["bookmarks"] {
+  const given = new Set(utterances.map((u) => u.id));
+  return (conversation?.bookmarks ?? [])
+    .filter((b) => given.has(b.utteranceId))
+    .map(({ id, utteranceId }) => ({ id, utteranceId }));
+}
+
+const sourceId = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
+
+// Drops some observations, pointing retries of a dropped one at nothing.
+function withoutObservations<T extends { retryOf?: number }>(all: T[], dropped: T[]): T[] {
+  if (dropped.length === 0) return all;
+  const kept = all.filter((o) => !dropped.includes(o));
+  return kept.map((o) => {
+    if (o.retryOf === undefined) return o;
+    const i = kept.indexOf(all[o.retryOf]!);
+    return { ...o, retryOf: i < 0 ? undefined : i };
+  });
+}
 
 // Conversation lines without a section are chat; an event backed only by notes has none.
 function sectionOf(input: AnalysisInput, sources: Source[]) {

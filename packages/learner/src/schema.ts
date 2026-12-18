@@ -15,6 +15,8 @@ export const learningObservations = sqliteTable("learning_observations", {
   intent: text("intent"),
   scene: text("scene"),
   sources: text("sources", { mode: "json" }).$type<KnowledgeSource[]>().notNull(),
+  // Set when the learner took the judgment back; it then counts nowhere and is never filed again.
+  retractedAt: text("retracted_at"),
 });
 
 // A usage without a row is a candidate or not yet practiced; rows not chosen by the learner are

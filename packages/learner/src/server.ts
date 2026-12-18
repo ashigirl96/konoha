@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
-import { and, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { type SQL, and, desc, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import {
@@ -31,22 +31,103 @@ export class LearnerService {
   ) {}
 
   // Runs inside the caller's transaction so observations land together with the rest of the analysis.
+  // The places analyzed are judged anew: an earlier observation of the same usage and outcome at one
+  // of them is updated in place (staying retracted if it was), and the rest lose those places.
   record(
     tx: BunSQLiteDatabase,
     found: NewObservation[],
+    analyzed: ReadonlySet<string>,
   ): { hintRetries: number; noEnglish: number } {
-    const ids = found.map(() => crypto.randomUUID());
+    const earlier = tx
+      .select()
+      .from(learningObservations)
+      .all()
+      .filter((o) => o.sources.some((s) => analyzed.has(placeOf(s))));
+    const matched = found.map(({ usageId, outcome, sources }) => {
+      const places = new Set(sources.map(placeOf));
+      const i = earlier.findIndex(
+        (o) =>
+          o.usageId === usageId &&
+          o.outcome === outcome &&
+          o.sources.some((s) => places.has(placeOf(s))),
+      );
+      return i < 0 ? undefined : earlier.splice(i, 1)[0];
+    });
+    const ids = found.map((_, i) => matched[i]?.id ?? crypto.randomUUID());
     const rows = found.map(({ retryOf, ...o }, i) => {
       if (retryOf !== undefined && retryOf >= i)
         throw new Error(`Observation ${i} retries one that does not come before it: ${retryOf}`);
-      return { ...o, id: ids[i]!, retryOfId: retryOf === undefined ? null : ids[retryOf]! };
+      const before = matched[i];
+      return {
+        ...o,
+        id: ids[i]!,
+        retryOfId: retryOf === undefined ? null : ids[retryOf]!,
+        // Evidence from places not analyzed this time stays.
+        sources: [
+          ...(before?.sources.filter((s) => !analyzed.has(placeOf(s))) ?? []),
+          ...o.sources,
+        ],
+        retractedAt: before?.retractedAt ?? null,
+      };
     });
-    if (rows.length > 0) tx.insert(learningObservations).values(rows).run();
+    for (const o of earlier) {
+      const rest = o.sources.filter((s) => !analyzed.has(placeOf(s)));
+      if (rest.length > 0) {
+        tx.update(learningObservations)
+          .set({ sources: rest })
+          .where(eq(learningObservations.id, o.id))
+          .run();
+        continue;
+      }
+      tx.update(learningObservations)
+        .set({ retryOfId: null })
+        .where(eq(learningObservations.retryOfId, o.id))
+        .run();
+      tx.delete(learningObservations).where(eq(learningObservations.id, o.id)).run();
+    }
+    for (const row of rows)
+      tx.insert(learningObservations)
+        .values(row)
+        .onConflictDoUpdate({ target: learningObservations.id, set: row })
+        .run();
     this.refill(tx);
+    const live = rows.filter((o) => o.retractedAt === null);
     return {
-      hintRetries: rows.filter((o) => labelOf(o) === "ヒントで言い直せた").length,
-      noEnglish: rows.filter((o) => o.outcome === "noEnglish").length,
+      hintRetries: live.filter((o) => labelOf(o) === "ヒントで言い直せた").length,
+      noEnglish: live.filter((o) => o.outcome === "noEnglish").length,
     };
+  }
+
+  // Takes a judgment back, so it counts nowhere and analyzing the same place again won't restore it.
+  retract(id: string): void {
+    this.db.transaction((tx) => {
+      this.markRetracted(tx, [id]);
+      this.refill(tx);
+    });
+  }
+
+  // Runs inside the caller's transaction: takes back the stumbles on these usages that rest on any
+  // of these places.
+  retractMistakes(tx: BunSQLiteDatabase, usageIds: string[], places: ReadonlySet<string>): void {
+    const mistakes = this.live(
+      and(
+        inArray(learningObservations.usageId, usageIds),
+        eq(learningObservations.outcome, "mistaken"),
+      ),
+      tx,
+    ).all();
+    this.markRetracted(
+      tx,
+      mistakes.filter((o) => o.sources.some((s) => places.has(placeOf(s)))).map((o) => o.id),
+    );
+    this.refill(tx);
+  }
+
+  private markRetracted(tx: BunSQLiteDatabase, ids: string[]) {
+    tx.update(learningObservations)
+      .set({ retractedAt: this.now().toISOString() })
+      .where(inArray(learningObservations.id, ids))
+      .run();
   }
 
   // Runs inside the caller's transaction; an observation left with no evidence stops counting.
@@ -71,10 +152,7 @@ export class LearnerService {
   }
 
   history(usageId: string): LabeledObservation[] {
-    return this.db
-      .select()
-      .from(learningObservations)
-      .where(and(eq(learningObservations.usageId, usageId), counted))
+    return this.live(eq(learningObservations.usageId, usageId))
       .orderBy(learningObservations.date, sql`rowid`)
       .all()
       .map((o) => ({ ...o, label: labelOf(o) }));
@@ -154,10 +232,7 @@ export class LearnerService {
   // writes get slow.
   private standings(db: BunSQLiteDatabase): Standing[] {
     const histories = Map.groupBy(
-      db
-        .select()
-        .from(learningObservations)
-        .where(and(isNotNull(learningObservations.usageId), counted))
+      this.live(isNotNull(learningObservations.usageId), db)
         .orderBy(learningObservations.date, sql`rowid`)
         .all(),
       (o) => o.usageId!,
@@ -188,24 +263,29 @@ export class LearnerService {
     const inRange = and(
       gte(learningObservations.date, since),
       lte(learningObservations.date, until),
-      counted,
     );
-    const rows = this.db
-      .select()
-      .from(learningObservations)
-      .where(and(inRange, inArray(learningObservations.outcome, ["mistaken", "noEnglish"])))
+    const rows = this.live(
+      and(inRange, inArray(learningObservations.outcome, ["mistaken", "noEnglish"])),
+    )
       .orderBy(desc(learningObservations.date), desc(sql`rowid`))
       .all();
     const lastSpontaneous = new Map<string, string>();
-    for (const o of this.db
-      .select()
-      .from(learningObservations)
-      .where(and(inRange, eq(learningObservations.outcome, "used")))
-      .all())
+    for (const o of this.live(and(inRange, eq(learningObservations.outcome, "used"))).all())
       if (o.usageId && proficiencyOf(o) === "spontaneous") lastSpontaneous.set(o.usageId, o.date);
     return rows.filter((o) => !(o.usageId && (lastSpontaneous.get(o.usageId) ?? "") > o.date));
   }
+
+  // Observations that still count: not taken back, and with evidence left.
+  private live(condition: SQL | undefined, db: BunSQLiteDatabase = this.db) {
+    return db
+      .select()
+      .from(learningObservations)
+      .where(and(isNull(learningObservations.retractedAt), counted, condition));
+  }
 }
+
+// One place in the material: a note block or an utterance, however many ways it was marked.
+export const placeOf = (s: KnowledgeSource) => ("blockId" in s ? s.blockId : s.utteranceId);
 
 const rank = ({ state }: Standing) =>
   state.selfAssessment === "again" ? 0 : state.selfAssessment === "said" ? 2 : 1;

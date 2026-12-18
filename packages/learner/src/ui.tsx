@@ -1,5 +1,5 @@
 import type { KnowledgeItem, KnowledgeSource, Usage } from "@kotoha/knowledge/contract";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   type LabeledObservation,
@@ -12,6 +12,7 @@ import {
 
 export type UsageHistoryApi = {
   history(usageId: string): Promise<{ state: LearnerState; observations: LabeledObservation[] }>;
+  retract(observationId: string): Promise<void>;
 };
 
 const stageLabel: Record<Proficiency, string> = {
@@ -34,9 +35,14 @@ export function UsageHistory({
   const [history, setHistory] = useState<Awaited<ReturnType<UsageHistoryApi["history"]>>>();
   const [error, setError] = useState<string>();
 
+  const load = useCallback(
+    () => api.history(usage.id).then(setHistory, (e: unknown) => setError(String(e))),
+    [api, usage.id],
+  );
   useEffect(() => {
-    api.history(usage.id).then(setHistory, (e: unknown) => setError(String(e)));
-  }, [api, usage.id]);
+    load();
+  }, [load]);
+  const retract = (id: string) => api.retract(id).then(load, (e: unknown) => setError(String(e)));
 
   return (
     <section>
@@ -60,6 +66,13 @@ export function UsageHistory({
                   <span className="mr-2 text-gray-600">{o.date}</span>
                   {o.scene && <span className="mr-2">{o.scene}で</span>}
                   <span className="font-semibold">{o.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => retract(o.id)}
+                    className="ml-2 text-xs text-red-700 hover:underline"
+                  >
+                    この判定を取り消す
+                  </button>
                 </p>
                 {o.sources.map((s) => (
                   <button

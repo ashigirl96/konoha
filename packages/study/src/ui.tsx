@@ -22,6 +22,7 @@ export type StudyApi = {
   saveNote(sessionId: string, text: string): Promise<DailyNote>;
   finish(sessionId: string): Promise<AnalysisRun | null>;
   retry(runId: string): Promise<AnalysisRun>;
+  reanalyzeHeld(sessionId: string): Promise<AnalysisRun | null>;
 };
 
 const pollMs = 1000;
@@ -81,6 +82,7 @@ export function TodayStudy({
     }, onError);
 
   const retry = (runId: string) => api.retry(runId).then(refresh, onError);
+  const reanalyzeHeld = (sessionId: string) => api.reanalyzeHeld(sessionId).then(refresh, onError);
 
   return (
     <main className="mx-auto max-w-2xl p-8">
@@ -113,6 +115,11 @@ export function TodayStudy({
           ) : (
             current.analysisRun && <AnalysisStatus run={current.analysisRun} onRetry={retry} live />
           )}
+          <HeldList
+            session={current}
+            busy={isActive(current.analysisRun)}
+            onReanalyze={reanalyzeHeld}
+          />
         </section>
       )}
       <h2 className="mt-8 mb-2 text-lg font-semibold">これまでの学習</h2>
@@ -122,6 +129,9 @@ export function TodayStudy({
             {s.date}（{new Date(s.startedAt).toLocaleTimeString()} 開始
             {s.endedAt && `・${new Date(s.endedAt).toLocaleTimeString()} 終了`}）
             {s.analysisRun && <AnalysisStatus run={s.analysisRun} onRetry={retry} />}
+            {s !== current && (
+              <HeldList session={s} busy={isActive(s.analysisRun)} onReanalyze={reanalyzeHeld} />
+            )}
           </li>
         ))}
       </ul>
@@ -166,6 +176,47 @@ function AnalysisStatus({
         </button>
       )}
     </p>
+  );
+}
+
+const heldReason: Record<string, string> = {
+  incomplete: "通話が切れて途中で終わった発言",
+  lookup_failed: "過去の項目を確かめられなかった",
+  transcript_note_mismatch: "文字起こしとメモが食い違う",
+  meaning_unsettled: "意味を決められない",
+};
+
+// What the analysis left undecided, as originally written, until the learner adds a note and asks again.
+function HeldList({
+  session,
+  busy,
+  onReanalyze,
+}: {
+  session: StudyHistoryEntry;
+  busy: boolean;
+  onReanalyze: (sessionId: string) => void;
+}) {
+  if (session.held.length === 0) return null;
+  return (
+    <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-sm">
+      <p className="font-semibold">保留（{session.held.length}件）</p>
+      <ul className="my-1 space-y-1">
+        {session.held.map((h) => (
+          <li key={h.id}>
+            {h.sources.map((s) => s.excerpt).join(" / ")}
+            <span className="ml-2 text-gray-600">（{heldReason[h.reason] ?? h.reason}）</span>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        onClick={() => onReanalyze(session.id)}
+        disabled={busy}
+        className="rounded border border-gray-400 px-2 text-gray-800 hover:bg-gray-100 disabled:opacity-50"
+      >
+        メモを足して再整理
+      </button>
+    </div>
   );
 }
 
