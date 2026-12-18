@@ -7,13 +7,13 @@ import { type AppRPC, maxRequestTime, requestHandlers } from "../rpc";
 import { bootstrap } from "./bootstrap";
 
 mkdirSync(Utils.paths.userData, { recursive: true });
-const { study } = bootstrap(join(Utils.paths.userData, "kotoha.sqlite"), {
+const services = bootstrap(join(Utils.paths.userData, "kotoha.sqlite"), {
   migrationsFolderOf: (owner) => join(PATHS.RESOURCES_FOLDER, "app/migrations", owner),
 });
 
 const rpc = BrowserView.defineRPC<AppRPC>({
   maxRequestTime,
-  handlers: { requests: requestHandlers(study), messages: {} },
+  handlers: { requests: requestHandlers(services), messages: {} },
 });
 
 new BrowserWindow({

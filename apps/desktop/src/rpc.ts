@@ -1,3 +1,5 @@
+import type { ConversationView, RecordedEvent } from "@kotoha/conversation/contract";
+import type { ConversationService } from "@kotoha/conversation/server";
 import type { StudySession } from "@kotoha/study/contract";
 import type { StudyService } from "@kotoha/study/server";
 import type { RPCSchema } from "electrobun/rpc";
@@ -7,6 +9,21 @@ export type AppRPC = {
     requests: {
       "study.start": { params: undefined; response: StudySession };
       "study.history": { params: undefined; response: StudySession[] };
+      "conversation.hasApiKey": { params: undefined; response: boolean };
+      "conversation.setApiKey": { params: { key: string }; response: void };
+      "conversation.connect": {
+        params: { studySessionId: string; offerSdp: string };
+        response: { connectionId: string; answerSdp: string };
+      };
+      "conversation.record": {
+        params: { connectionId: string; events: RecordedEvent[] };
+        response: void;
+      };
+      "conversation.end": { params: { connectionId: string }; response: void };
+      "conversation.get": {
+        params: { studySessionId: string };
+        response: ConversationView | null;
+      };
     };
   }>;
   webview: RPCSchema;
@@ -15,9 +32,25 @@ export type AppRPC = {
 // Electrobun's default of 1000 ms is too short for disk and network work in the Host.
 export const maxRequestTime = 30_000;
 
-export function requestHandlers(study: StudyService) {
+export function requestHandlers({
+  study,
+  conversation,
+}: {
+  study: StudyService;
+  conversation: ConversationService;
+}) {
   return {
     "study.start": () => study.start(),
     "study.history": () => study.getHistory(),
+    "conversation.hasApiKey": () => conversation.hasApiKey(),
+    "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
+    "conversation.connect": (p: { studySessionId: string; offerSdp: string }) =>
+      conversation.connect(p.studySessionId, p.offerSdp),
+    "conversation.record": (p: { connectionId: string; events: unknown[] }) =>
+      conversation.record(p.connectionId, p.events),
+    "conversation.end": ({ connectionId }: { connectionId: string }) =>
+      conversation.end(connectionId),
+    "conversation.get": ({ studySessionId }: { studySessionId: string }) =>
+      conversation.get(studySessionId) ?? null,
   };
 }

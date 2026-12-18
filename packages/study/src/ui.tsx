@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 
 import type { StudySession } from "./contract";
 
@@ -7,8 +7,15 @@ export type StudyApi = {
   history(): Promise<StudySession[]>;
 };
 
-export function TodayStudy({ api }: { api: StudyApi }) {
+export function TodayStudy({
+  api,
+  children,
+}: {
+  api: StudyApi;
+  children?: (active: StudySession) => ReactNode;
+}) {
   const [sessions, setSessions] = useState<StudySession[]>([]);
+  const [active, setActive] = useState<StudySession>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -17,7 +24,10 @@ export function TodayStudy({ api }: { api: StudyApi }) {
 
   const start = () =>
     api.start().then(
-      (session) => setSessions((prev) => [session, ...prev]),
+      (session) => {
+        setActive(session);
+        setSessions((prev) => [session, ...prev]);
+      },
       (e: unknown) => setError(String(e)),
     );
 
@@ -32,6 +42,7 @@ export function TodayStudy({ api }: { api: StudyApi }) {
         学習を始める
       </button>
       {error && <p className="mt-4 text-red-600">{error}</p>}
+      {active && children?.(active)}
       <h2 className="mt-8 mb-2 text-lg font-semibold">これまでの学習</h2>
       <ul className="space-y-1">
         {sessions.map((s) => (
