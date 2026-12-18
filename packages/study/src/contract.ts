@@ -10,6 +10,9 @@ export const StudySession = z.object({
 export type StudySession = z.infer<typeof StudySession>;
 
 export const AnalysisSummary = z.object({
+  // Absent on runs saved before Learning Observations were recorded.
+  hintRetries: z.number().int().nonnegative().optional(),
+  noEnglish: z.number().int().nonnegative().optional(),
   newItems: z.number().int().nonnegative(),
   reappearedItems: z.number().int().nonnegative(),
   corrections: z.number().int().nonnegative(),

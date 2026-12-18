@@ -10,6 +10,7 @@ import {
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
+import type { LearnerService } from "@kotoha/learner/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
 import { and, desc, eq, getTableColumns, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
@@ -27,6 +28,7 @@ export class StudyService {
     private readonly db: BunSQLiteDatabase,
     private readonly note: NoteService,
     private readonly knowledge: KnowledgeService,
+    private readonly learner: LearnerService,
     private readonly conversation: ConversationService,
     private readonly analyzer: LearningAnalyzer,
     private readonly now: () => Date = () => new Date(),
@@ -205,12 +207,34 @@ export class StudyService {
           ? { ...finding, correction: undefined }
           : finding,
       );
+      const cite = (sources: Source[]) =>
+        sources.map((s) => toKnowledgeSource(sessionId, input, s));
       this.db.transaction((tx) => {
+        const usageIds = this.knowledge.recordUsages(tx, result.usages);
+        const usageOf = (key: string) => {
+          const i = result.usages.findIndex((u) => u.key === key);
+          if (i < 0) throw new Error(`Analysis referred to a usage it did not define: ${key}`);
+          return usageIds[i]!;
+        };
         const { created, reappeared } = this.knowledge.record(
           tx,
-          findings.map((finding) => ({
+          findings.map(({ usageKeys, ...finding }) => ({
             ...finding,
-            sources: finding.sources.map((s) => toKnowledgeSource(sessionId, input, s)),
+            usageIds: usageKeys.map(usageOf),
+            sources: cite(finding.sources),
+          })),
+        );
+        const { hintRetries, noEnglish } = this.learner.record(
+          tx,
+          result.observations.map(({ usageKey, intent, scene, sources, ...o }) => ({
+            ...o,
+            date: input.date,
+            sessionId,
+            usageId: usageKey === undefined ? null : usageOf(usageKey),
+            section: sectionOf(input, sources),
+            intent: intent ?? null,
+            scene: scene ?? null,
+            sources: cite(sources),
           })),
         );
         const corrections = findings.filter((f) => f.correction).length;
@@ -218,7 +242,13 @@ export class StudyService {
           "running",
           {
             status: "succeeded",
-            summary: { newItems: created, reappearedItems: reappeared, corrections },
+            summary: {
+              hintRetries,
+              noEnglish,
+              newItems: created,
+              reappearedItems: reappeared,
+              corrections,
+            },
           },
           tx,
         );
@@ -241,8 +271,8 @@ export class StudyService {
     return {
       searchKnowledge: (query) => this.knowledge.search({ query }),
       getKnowledge: (id) => this.knowledge.get(id),
-      getLearningHistory: () => [],
-      getRecentMistakes: () => [],
+      getLearningHistory: (usageId) => this.learner.history(usageId),
+      getRecentMistakes: () => this.learner.recentMistakes({ since, until: date }),
       getPreviousSessions: () =>
         this.db
           .selectDistinct({ date: studySessions.date })
@@ -274,6 +304,15 @@ const excerpt = { blocks: 5, chars: 200 };
 const inputKey = (b: { id: string; text: string }) => JSON.stringify([b.id, b.text]);
 // Runs saved before conversations were analyzed have no utterances.
 const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
+
+// Conversation lines without a section are chat; an event backed only by notes has none.
+function sectionOf(input: AnalysisInput, sources: Source[]) {
+  const said = sources.flatMap((s) =>
+    s.type === "utterance" ? input.utterances.filter((u) => u.id === s.utteranceId) : [],
+  );
+  if (said.length === 0) return null;
+  return said.some((u) => u.section === "practice") ? "practice" : "chat";
+}
 
 // The analyzer may only cite what it was given; anything else would lead nowhere.
 function toKnowledgeSource(

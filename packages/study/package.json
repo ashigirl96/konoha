@@ -12,6 +12,7 @@
     "@kotoha/analysis": "workspace:*",
     "@kotoha/conversation": "workspace:*",
     "@kotoha/knowledge": "workspace:*",
+    "@kotoha/learner": "workspace:*",
     "@kotoha/note": "workspace:*",
     "drizzle-orm": "0.45.4",
     "react": "^18.3.1",

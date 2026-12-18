@@ -10,6 +10,8 @@ export const AnalysisInput = z.object({
       speaker: z.enum(["learner", "partner"]),
       text: z.string(),
       possiblyIncomplete: z.boolean(),
+      // Absent means chat: only practice is marked.
+      section: z.enum(["chat", "practice"]).optional(),
     }),
   ),
 });
@@ -38,6 +40,8 @@ export const KnowledgeFinding = z.object({
   meaning: z.string().min(1),
   examples: z.array(z.string()),
   correction: Correction.optional(),
+  // Keys of this result's usages the item practices.
+  usageKeys: z.array(z.string()).default([]),
   sources: z.array(Source).min(1),
 });
 export type KnowledgeFinding = z.infer<typeof KnowledgeFinding>;
@@ -50,11 +54,43 @@ export const HeldCandidate = z.object({
 });
 export type HeldCandidate = z.infer<typeof HeldCandidate>;
 
+// One sense of an expression, the unit practice and proficiency are counted in.
+export const UsageFinding = z.object({
+  // Names the usage within this result so items and observations can point at it.
+  key: z.string().min(1),
+  // Set when lookup showed this usage already exists.
+  existingUsageId: z.string().optional(),
+  pattern: z.string().min(1),
+  meaning: z.string().min(1),
+});
+
+export const Outcome = z.enum(["used", "mistaken", "noEnglish", "understood", "alternative"]);
+export type Outcome = z.infer<typeof Outcome>;
+export const Support = z.enum(["none", "guided", "hint", "cue", "repetition"]);
+export type Support = z.infer<typeof Support>;
+
+// One event per usage: what the learner tried, with what help, and how it went.
+export const ObservationFinding = z.object({
+  // Absent when the intent is clear but the right English could not be settled.
+  usageKey: z.string().optional(),
+  intent: z.string().optional(),
+  scene: z.string().optional(),
+  outcome: Outcome,
+  support: Support,
+  // Index of the earlier observation in this result that this one says again.
+  retryOf: z.number().int().nonnegative().optional(),
+  sources: z.array(Source).min(1),
+});
+export type ObservationFinding = z.infer<typeof ObservationFinding>;
+
 export const AnalysisResult = z.object({
+  usages: z.array(UsageFinding).default([]),
   knowledge: z.array(KnowledgeFinding),
+  observations: z.array(ObservationFinding).default([]),
   held: z.array(HeldCandidate).optional(),
 });
-export type AnalysisResult = z.infer<typeof AnalysisResult>;
+// What an analyzer may return; parsing fills the defaults.
+export type AnalysisResult = z.input<typeof AnalysisResult>;
 
 export type KnownItem = {
   id: string;
@@ -63,6 +99,19 @@ export type KnownItem = {
   meaning: string;
   examples: string[];
   corrections: z.infer<typeof Correction>[];
+  usages: { id: string; pattern: string; meaning: string }[];
+};
+
+export type PastObservation = {
+  usageId: string | null;
+  date: string;
+  section: "chat" | "practice" | null;
+  outcome: Outcome;
+  support: Support;
+  retryOfId: string | null;
+  intent: string | null;
+  scene: string | null;
+  sources: { excerpt: string }[];
 };
 
 export type PreviousSession = { date: string; notes: string[] };
@@ -71,9 +120,8 @@ export type PreviousSession = { date: string; notes: string[] };
 export interface LearningLookup {
   searchKnowledge(query: string): KnownItem[];
   getKnowledge(id: string): KnownItem | null;
-  // shortcut: always empty until Learning Observations exist; give these their real type then.
-  getLearningHistory(usageId: string): unknown[];
-  getRecentMistakes(): unknown[];
+  getLearningHistory(usageId: string): PastObservation[];
+  getRecentMistakes(): PastObservation[];
   getPreviousSessions(): PreviousSession[];
 }
 

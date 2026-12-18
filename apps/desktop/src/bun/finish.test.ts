@@ -233,7 +233,7 @@ test("the completion summary counts new and reappearing items and corrections, k
   const note = app.study.openNote(dec18.id);
   app.close();
 
-  expect(summary).toEqual({ newItems: 2, reappearedItems: 2, corrections: 1 });
+  expect(summary).toMatchObject({ newItems: 2, reappearedItems: 2, corrections: 1 });
   expect(example!.corrections).toEqual([
     {
       original: "I asked to my neighbor for help.",

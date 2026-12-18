@@ -4,7 +4,7 @@ import type { Options, query as sdkQuery, SDKMessage } from "@anthropic-ai/claud
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-import type { AnalysisInput, KnownItem, LearningLookup } from "./contract";
+import type { AnalysisInput, KnownItem, LearningLookup, PastObservation } from "./contract";
 import { ClaudeAnalyzer } from "./server";
 
 type Session = {
@@ -98,14 +98,27 @@ const item = (n: number): KnownItem => ({
   meaning: "頼む",
   examples: [`example ${n}`],
   corrections: [],
+  usages: [{ id: `usage${n}`, pattern: "ask someone for something", meaning: "頼む" }],
+});
+
+const stumble = (n: number): PastObservation => ({
+  usageId: "usage0",
+  date: "2026-12-18",
+  section: "chat",
+  outcome: "mistaken",
+  support: "none",
+  retryOfId: null,
+  intent: null,
+  scene: null,
+  sources: [{ excerpt: `I asked to him ${n}` }],
 });
 
 test("the Host caps how much past learning one lookup returns", async () => {
   const many: LearningLookup = {
     searchKnowledge: () => Array.from({ length: 30 }, (_, n) => item(n)),
     getKnowledge: (id) => item(Number(id.slice(1))),
-    getLearningHistory: () => Array.from({ length: 50 }, (_, n) => ({ n })),
-    getRecentMistakes: () => Array.from({ length: 50 }, (_, n) => ({ n })),
+    getLearningHistory: () => Array.from({ length: 50 }, (_, n) => stumble(n)),
+    getRecentMistakes: () => Array.from({ length: 50 }, (_, n) => stumble(n)),
     getPreviousSessions: () =>
       Array.from({ length: 40 }, (_, n) => ({ date: `2026-11-${n}`, notes: [] })),
   };
@@ -125,12 +138,13 @@ test("the Host caps how much past learning one lookup returns", async () => {
   await analyzerWith(claude.query).analyze(input, many);
 
   expect(seen.searchKnowledge).toHaveLength(10);
-  // Candidates carry what is needed to pick one; details come from getKnowledge.
+  // Candidates carry what is needed to pick one and its usages; details come from getKnowledge.
   expect((seen.searchKnowledge as object[])[0]).toEqual({
     id: "k0",
     kind: "phrase",
     headword: "ask 0",
     meaning: "頼む",
+    usages: [{ id: "usage0", pattern: "ask someone for something", meaning: "頼む" }],
   });
   expect(seen.getLearningHistory).toHaveLength(20);
   expect(seen.getRecentMistakes).toHaveLength(20);
@@ -169,6 +183,9 @@ test("a failed lookup is told apart from no match, and unmatched candidates are 
           sources: [{ type: "note", blockId: "b1" }],
         },
       ],
+      observations: [
+        { outcome: "used", support: "none", sources: [{ type: "note", blockId: "b1" }] },
+      ],
     };
   });
 
@@ -181,6 +198,7 @@ test("a failed lookup is told apart from no match, and unmatched candidates are 
   expect(result.held).toEqual([
     { excerpt: "advice", reason: "lookup_failed", sources: [{ type: "note", blockId: "b1" }] },
   ]);
+  expect(result.observations).toHaveLength(1);
 });
 
 test("instructions written in a note or said in the conversation reach Claude only as data", async () => {

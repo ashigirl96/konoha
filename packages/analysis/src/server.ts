@@ -139,6 +139,7 @@ export class ClaudeAnalyzer implements LearningAnalyzer {
     // Without a working lookup the Host can't rule out that a "new" item already exists.
     const isNew = (f: KnowledgeFinding) => f.existingItemId === undefined;
     return {
+      ...result,
       knowledge: result.knowledge.filter((f) => !isNew(f)),
       held: [
         ...(result.held ?? []),
@@ -174,14 +175,20 @@ function lookupTools(lookup: LearningLookup, onFailure: () => void) {
   return [
     tool(
       "searchKnowledge",
-      "Find existing Knowledge Items whose headword or meaning contains the query.",
+      "Find existing Knowledge Items whose headword or meaning contains the query, with their usage IDs.",
       { query: z.string().trim().min(1).max(200) },
       async ({ query }) =>
         answer(() =>
           lookup
             .searchKnowledge(query)
             .slice(0, limit.candidates)
-            .map(({ id, kind, headword, meaning }) => ({ id, kind, headword, meaning })),
+            .map(({ id, kind, headword, meaning, usages }) => ({
+              id,
+              kind,
+              headword,
+              meaning,
+              usages,
+            })),
         ),
       readOnly,
     ),
@@ -193,8 +200,8 @@ function lookupTools(lookup: LearningLookup, onFailure: () => void) {
         answer(() => {
           const item = lookup.getKnowledge(id);
           if (!item) return null;
-          const { kind, headword, meaning, examples, corrections } = item;
-          return { id, kind, headword, meaning, examples, corrections };
+          const { kind, headword, meaning, examples, corrections, usages } = item;
+          return { id, kind, headword, meaning, examples, corrections, usages };
         }),
       readOnly,
     ),

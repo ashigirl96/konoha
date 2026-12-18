@@ -8,6 +8,7 @@ import {
   type SecretStore,
 } from "@kotoha/conversation/server";
 import { KnowledgeService } from "@kotoha/knowledge/server";
+import { LearnerService } from "@kotoha/learner/server";
 import { NoteService } from "@kotoha/note/server";
 import { StudyService } from "@kotoha/study/server";
 
@@ -28,6 +29,7 @@ export function bootstrap(
   const db = openDatabase(dbPath, options.migrationsFolderOf);
   const note = new NoteService(db);
   const knowledge = new KnowledgeService(db);
+  const learner = new LearnerService(db);
   const secrets = options.secrets ?? Bun.secrets;
   const analyzer =
     options.analyzer ??
@@ -38,9 +40,10 @@ export function bootstrap(
     });
   const conversation = new ConversationService(db, secrets, options.createLiveSession, options.now);
   return {
-    study: new StudyService(db, note, knowledge, conversation, analyzer, options.now),
+    study: new StudyService(db, note, knowledge, learner, conversation, analyzer, options.now),
     note,
     knowledge,
+    learner,
     conversation,
     close: () => db.$client.close(),
   };

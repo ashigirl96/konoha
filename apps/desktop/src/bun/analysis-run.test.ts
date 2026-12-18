@@ -19,6 +19,11 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const askFor = (input: AnalysisInput): AnalysisResult => ({
+  observations: input.noteBlocks.map((b) => ({
+    outcome: "mistaken" as const,
+    support: "none" as const,
+    sources: [{ type: "note" as const, blockId: b.id }],
+  })),
   knowledge: input.noteBlocks.map((b) => ({
     kind: "phrase" as const,
     headword: b.text,
@@ -123,26 +128,28 @@ test("pressing finish repeatedly analyzes once, and a memo written meanwhile wai
   expect(texts(analyzer.inputs)).toEqual([["ask him to"], ["in the end"]]);
 });
 
-test("a failed save after knowledge was updated keeps neither, and retrying saves each once", async () => {
+test("a failed save of the learning observations keeps no knowledge either, and retrying saves each once", async () => {
   const analyzer = new FixedAnalyzer();
   const app = bootstrap(dbPath, { analyzer });
   const session = app.study.start();
   app.study.saveNote(session.id, "I asked my neighbor for help.");
   // A second connection, so the failure comes from the database and not from a seam in the app.
   const sqlite = new Database(dbPath);
-  sqlite.run(`CREATE TRIGGER fail_completion BEFORE UPDATE ON analysis_runs
-    WHEN NEW.status = 'succeeded' BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+  sqlite.run(`CREATE TRIGGER fail_observation BEFORE INSERT ON learning_observations
+    BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
   const run = app.study.finish(session.id)!;
   await app.study.idle();
   const failed = app.study.getAnalysisRun(run.id);
   const libraryAfterFailure = app.knowledge.search({});
 
-  sqlite.run("DROP TRIGGER fail_completion");
+  sqlite.run("DROP TRIGGER fail_observation");
   sqlite.close();
   const retries = [app.study.retry(run.id), app.study.retry(run.id)];
   await app.study.idle();
   const retried = app.study.getAnalysisRun(retries[0]!.id);
   const library = app.knowledge.search({});
+  const day = { since: session.date, until: session.date };
+  const stumbles = app.learner.recentMistakes(day).map((o) => o.sources.map((s) => s.excerpt));
   app.close();
 
   expect(failed.status).toBe("failed");
@@ -150,10 +157,17 @@ test("a failed save after knowledge was updated keeps neither, and retrying save
   expect(libraryAfterFailure).toEqual([]);
   expect(retries[1]!.id).toBe(retries[0]!.id);
   expect(analyzer.inputs).toHaveLength(2);
-  expect(retried.summary).toEqual({ newItems: 1, reappearedItems: 0, corrections: 0 });
+  expect(retried.summary).toEqual({
+    hintRetries: 0,
+    noEnglish: 0,
+    newItems: 1,
+    reappearedItems: 0,
+    corrections: 0,
+  });
   expect(library.map((item) => [item.headword, item.sources.length])).toEqual([
     ["I asked my neighbor for help.", 1],
   ]);
+  expect(stumbles).toEqual([["I asked my neighbor for help."]]);
 });
 
 test("the history shows when each session ended and how its latest analysis went", async () => {
