@@ -102,3 +102,98 @@ test("finishing a memo-only session files four kinds of items that lead back to 
   expect(source.date).toBe(session.date);
   expect(sourceBlock?.text).toBe("I asked to my neighbor for help.");
 });
+
+test("a session with nothing written registers nothing", async () => {
+  const analyzer = new FixedAnalyzer(chapterOneResult);
+  const app = bootstrap(join(dir, "kotoha.sqlite"), { analyzer });
+  const untouched = app.study.finish(app.study.start().id);
+  const blankOnly = app.study.start();
+  app.study.saveNote(blankOnly.id, "\n   \n");
+  const blank = app.study.finish(blankOnly.id);
+  await app.study.idle();
+  const library = app.knowledge.search({});
+  app.close();
+
+  expect([untouched, blank]).toEqual([null, null]);
+  expect(analyzer.inputs).toEqual([]);
+  expect(library).toEqual([]);
+});
+
+test("the same word in the same sense gains a source, while another sense becomes its own item", async () => {
+  let now = new Date("2026-12-16T01:00:00Z");
+  let result = (input: AnalysisInput): AnalysisResult => ({
+    knowledge: [
+      {
+        kind: "phrase",
+        headword: "kind of",
+        meaning: "ちょっと、なんとなく",
+        examples: ["I'm kind of tired."],
+        sources: [blockOf(input, "I'm kind of tired.")],
+      },
+    ],
+  });
+  const analyzer = new FixedAnalyzer((input) => result(input));
+  const app = bootstrap(join(dir, "kotoha.sqlite"), { analyzer, now: () => now });
+  const dec16 = app.study.start();
+  app.study.saveNote(dec16.id, "I'm kind of tired.");
+  app.study.finish(dec16.id);
+  await app.study.idle();
+
+  const [existing] = app.knowledge.search({ query: "kind of" });
+  now = new Date("2026-12-18T01:00:00Z");
+  result = (input) => ({
+    knowledge: [
+      {
+        existingItemId: existing!.id,
+        kind: "phrase",
+        headword: "kind of",
+        meaning: "ちょっと",
+        examples: ["It's kind of cold."],
+        sources: [blockOf(input, "It's kind of cold.")],
+      },
+      {
+        kind: "phrase",
+        headword: "what kind of …",
+        meaning: "どんな種類の〜",
+        examples: [],
+        sources: [blockOf(input, "What kind of music do you like?")],
+      },
+    ],
+  });
+  const dec18 = app.study.start();
+  app.study.saveNote(dec18.id, "It's kind of cold.\nWhat kind of music do you like?");
+  app.study.finish(dec18.id);
+  await app.study.idle();
+  const phrases = app.knowledge.search({ kind: "phrase", query: "kind of" });
+  app.close();
+
+  expect(phrases.map((p) => [p.headword, p.sources.map((s) => [s.date, s.excerpt])])).toEqual([
+    ["what kind of …", [["2026-12-18", "What kind of music do you like?"]]],
+    [
+      "kind of",
+      [
+        ["2026-12-16", "I'm kind of tired."],
+        ["2026-12-18", "It's kind of cold."],
+      ],
+    ],
+  ]);
+});
+
+test("a later finish on the same day analyzes only the blocks added or changed since", async () => {
+  const analyzer = new FixedAnalyzer(() => ({ knowledge: [] }));
+  const app = bootstrap(join(dir, "kotoha.sqlite"), { analyzer });
+  const morning = app.study.start();
+  app.study.saveNote(morning.id, "ask him to\nin the end");
+  app.study.finish(morning.id);
+  await app.study.idle();
+  const evening = app.study.start();
+  app.study.saveNote(evening.id, "ask him to help\nin the end\ndistinguish");
+  app.study.finish(evening.id);
+  await app.study.idle();
+  app.close();
+
+  expect(analyzer.inputs.map((i) => i.noteBlocks.map((b) => b.text))).toEqual([
+    ["ask him to", "in the end"],
+    ["ask him to help", "distinguish"],
+  ]);
+});
