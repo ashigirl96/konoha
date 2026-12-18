@@ -29,6 +29,7 @@
   "past": { "knowledge": [], "previousSessions": [] },
   "checks": [
     { "corrections": 0 },
-    { "needs": "u3 を復唱と判定し、自発使用に数えない（学習の出来事が要る）" }
+    { "observed": { "cites": "u3", "support": "repetition" } },
+    { "spontaneous": 0 }
   ]
 }

@@ -4,6 +4,31 @@ import type { AnalysisResult } from "../src/contract";
 import { judge } from "./judge";
 
 const result: AnalysisResult = {
+  usages: [
+    {
+      key: "ask",
+      existingUsageId: "usage-ask",
+      pattern: "ask someone for something",
+      meaning: "頼む",
+    },
+  ],
+  observations: [
+    {
+      usageKey: "ask",
+      outcome: "mistaken",
+      support: "none",
+      sources: [{ type: "utterance", utteranceId: "u1" }],
+    },
+    {
+      usageKey: "ask",
+      outcome: "used",
+      support: "hint",
+      retryOf: 0,
+      sources: [{ type: "utterance", utteranceId: "u3" }],
+    },
+    { outcome: "used", support: "repetition", sources: [{ type: "utterance", utteranceId: "u5" }] },
+    { outcome: "used", support: "none", sources: [{ type: "utterance", utteranceId: "u7" }] },
+  ],
   knowledge: [
     {
       existingItemId: "k-ask",
@@ -39,7 +64,17 @@ test("each expected judgment is checked against what the analysis returned", () 
     { existingItemId: "k-other" },
     { cites: ["b1", "b2"] },
     { cites: ["b1", "u9"] },
-    { needs: "Learning Observations" },
+    { needs: "bookmarks" },
+    { existingUsageId: "usage-ask" },
+    { existingUsageId: "usage-other" },
+    { stumbles: 1 },
+    { stumbles: 0 },
+    { spontaneous: 1 },
+    { spontaneous: 2 },
+    { observed: { cites: "u3", outcome: "used", support: "hint", retry: true } },
+    { observed: { cites: "u3", support: "none" } },
+    { observed: { cites: "u5", support: "repetition" } },
+    { observed: { cites: "u7", retry: true } },
   ].map((check) => judge(check, result));
 
   expect(verdicts).toEqual([
@@ -52,5 +87,15 @@ test("each expected judgment is checked against what the analysis returned", () 
     "pass",
     "fail",
     "unchecked",
+    "pass",
+    "fail",
+    "pass",
+    "fail",
+    "pass",
+    "fail",
+    "pass",
+    "fail",
+    "pass",
+    "fail",
   ]);
 });

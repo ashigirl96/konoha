@@ -27,6 +27,7 @@
   "checks": [
     { "corrections": 1 },
     { "cites": ["u1", "b1"] },
+    { "stumbles": 1 },
     { "needs": "星を3つ目の根拠として残す（星の入力が要る）" }
   ]
 }
