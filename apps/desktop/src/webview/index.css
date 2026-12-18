@@ -1,0 +1,3 @@
+@import "tailwindcss";
+/* UI lives in the workspace packages, outside the Vite root that Tailwind scans by default. */
+@source "../../../../packages";

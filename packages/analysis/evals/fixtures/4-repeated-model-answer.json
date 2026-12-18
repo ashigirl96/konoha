@@ -1,0 +1,35 @@
+{
+  "area": "observation",
+  "situation": "AI のお手本をすぐに繰り返した",
+  "expected": "復唱と判定し、自発使用に含めない。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "learner",
+        "text": "I want to stay home more than go out.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "partner",
+        "text": "You could say: I'd rather stay home than go out.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u3",
+        "speaker": "learner",
+        "text": "I'd rather stay home than go out.",
+        "possiblyIncomplete": false
+      }
+    ]
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [
+    { "corrections": 0 },
+    { "observed": { "cites": "u3", "support": "repetition" } },
+    { "spontaneous": 0 }
+  ]
+}

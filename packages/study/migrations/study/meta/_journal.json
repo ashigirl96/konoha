@@ -1,0 +1,55 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797599598073,
+      "tag": "0000_study_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797600561642,
+      "tag": "0001_analysis_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797601058437,
+      "tag": "0002_session_end_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797602634366,
+      "tag": "0003_external_sends",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797602905947,
+      "tag": "0004_held_fragments",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797603139763,
+      "tag": "0005_practice_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797603538863,
+      "tag": "0006_usage_merges",
+      "breakpoints": true
+    }
+  ]
+}

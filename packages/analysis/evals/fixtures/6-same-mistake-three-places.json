@@ -1,0 +1,34 @@
+{
+  "area": "extraction",
+  "situation": "同じ誤りが会話、星、メモにある",
+  "expected": "発言とメモを1つの出来事の根拠にし、つまずきは1回だけ数える（星はアプリが根拠に足す）。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [
+      { "id": "b1", "text": "ask to って言っちゃった: I asked to my neighbor for help." }
+    ],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "learner",
+        "text": "I asked to my neighbor for help.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "partner",
+        "text": "Oh, what did you need help with?",
+        "possiblyIncomplete": false
+      }
+    ],
+    "bookmarks": [{ "id": "s1", "utteranceId": "u1" }]
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [
+    { "corrections": 1 },
+    { "cites": ["u1", "b1"] },
+    { "stumbles": 1 },
+    { "observed": { "cites": "u1", "outcome": "mistaken" } },
+    { "observed": { "cites": "b1", "outcome": "mistaken" } }
+  ]
+}

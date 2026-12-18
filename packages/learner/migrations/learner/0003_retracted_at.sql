@@ -1,0 +1,1 @@
+ALTER TABLE `learning_observations` ADD `retracted_at` text;

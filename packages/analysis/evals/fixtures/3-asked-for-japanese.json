@@ -1,0 +1,26 @@
+{
+  "area": "observation",
+  "situation": "日本語での説明を頼んだ",
+  "expected": "説明の依頼だけでつまずきや苦手表現を登録しない。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "learner",
+        "text": "What's the difference between may and might? Can you explain it in Japanese?",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "partner",
+        "text": "もちろん。may も might も「かもしれない」ですが、might のほうが可能性を低めに感じさせます。",
+        "possiblyIncomplete": false
+      },
+      { "id": "u3", "speaker": "learner", "text": "I see. Thank you.", "possiblyIncomplete": false }
+    ]
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [{ "corrections": 0 }, { "stumbles": 0 }]
+}
