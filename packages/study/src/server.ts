@@ -7,6 +7,7 @@ import {
   type LearningLookup,
   type Source,
 } from "@kotoha/analysis/contract";
+import { isBookmarkCommand } from "@kotoha/conversation/contract";
 import type { ConversationService } from "@kotoha/conversation/server";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
@@ -93,9 +94,10 @@ export class StudyService {
       .where(eq(studySessions.id, sessionId))
       .run();
     const note = this.note.get(date);
-    const utterances = (this.conversation.get(sessionId)?.utterances ?? []).map(
-      ({ id, speaker, text, possiblyIncomplete }) => ({ id, speaker, text, possiblyIncomplete }),
-    );
+    const conversation = this.conversation.get(sessionId);
+    const utterances = (conversation?.utterances ?? [])
+      .filter((u) => !isBookmarkCommand(u))
+      .map(({ id, speaker, text, possiblyIncomplete }) => ({ id, speaker, text, possiblyIncomplete }));
     const sessionRuns = this.db
       .select()
       .from(analysisRuns)
@@ -110,10 +112,15 @@ export class StudyService {
     const covered = this.coveredInputs(date);
     const isNew = (b: { id: string; text: string }) =>
       b.text.trim() !== "" && !covered.has(inputKey(b));
+    const fresh = utterances.filter(isNew);
+    const given = new Set(fresh.map((u) => u.id));
     const input = {
       date,
       noteBlocks: note.blocks.filter(isNew),
-      utterances: utterances.filter(isNew),
+      utterances: fresh,
+      bookmarks: (conversation?.bookmarks ?? [])
+        .filter((b) => given.has(b.utteranceId))
+        .map(({ id, utteranceId }) => ({ id, utteranceId })),
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) return null;
 
@@ -127,10 +134,14 @@ export class StudyService {
     if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
     const covered = this.coveredInputs(run.input.date);
     const isNew = (b: { id: string; text: string }) => !covered.has(inputKey(b));
+    const utterances = utterancesOf(run.input).filter(isNew);
+    const kept = new Set(utterances.map((u) => u.id));
     const input = {
       ...run.input,
       noteBlocks: run.input.noteBlocks.filter(isNew),
-      utterances: utterancesOf(run.input).filter(isNew),
+      utterances,
+      // Runs saved before bookmarks existed have none.
+      bookmarks: (run.input.bookmarks ?? []).filter((b) => kept.has(b.utteranceId)),
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) {
       const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0]!;

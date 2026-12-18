@@ -12,6 +12,8 @@ export const AnalysisInput = z.object({
       possiblyIncomplete: z.boolean(),
     }),
   ),
+  // Utterances the learner marked to remember; the ones around each give it context.
+  bookmarks: z.array(z.object({ id: z.string(), utteranceId: z.string() })),
 });
 export type AnalysisInput = z.infer<typeof AnalysisInput>;
 
