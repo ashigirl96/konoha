@@ -237,3 +237,32 @@ test("an analysis citing an utterance it was not given fails without saving any 
   expect(failed.error).toContain("nowhere/e1");
   expect(library).toEqual([]);
 });
+
+test("retrying a failed conversation-only run analyzes the same utterances again", async () => {
+  let calls = 0;
+  const analyzer: LearningAnalyzer & { inputs: AnalysisInput[] } = {
+    inputs: [],
+    analyze(input) {
+      this.inputs.push(input);
+      return ++calls === 1
+        ? Promise.reject(new Error("overloaded"))
+        : Promise.resolve({ knowledge: [] });
+    },
+  };
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [said("me", "e1", "See you tomorrow.", 0)]);
+  const failed = app.study.finish(study.id)!;
+  await app.study.idle();
+  const retried = app.study.retry(failed.id);
+  await app.study.idle();
+  const status = app.study.getAnalysisRun(retried.id).status;
+  app.close();
+
+  expect(retried.id).not.toBe(failed.id);
+  expect(status).toBe("succeeded");
+  expect(analyzer.inputs.map((i) => i.utterances.map((u) => u.text))).toEqual([
+    ["See you tomorrow."],
+    ["See you tomorrow."],
+  ]);
+});

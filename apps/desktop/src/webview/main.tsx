@@ -33,7 +33,7 @@ const studyApi = {
       await activeCall.hangUp();
     return rpc.request["study.finish"]({ sessionId });
   },
-  analysisRun: (runId: string) => rpc.request["study.analysisRun"]({ runId }),
+  retry: (runId: string) => rpc.request["study.retry"]({ runId }),
 };
 
 const historyApi = {

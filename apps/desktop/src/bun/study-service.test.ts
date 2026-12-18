@@ -27,7 +27,7 @@ test("a started Study Session is dated by the local calendar and survives a rest
   second.close();
 
   expect(started.date).toBe("2026-12-19");
-  expect(history).toEqual([started]);
+  expect(history).toEqual([{ ...started, analysisRun: null }]);
 });
 
 test("a Daily Note keeps Japanese, English and pasted multi-line text across a restart", () => {

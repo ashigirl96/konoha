@@ -12,10 +12,10 @@ import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import type { KnowledgeService } from "@kotoha/knowledge/server";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { NoteService } from "@kotoha/note/server";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, inArray, notInArray, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
-import type { AnalysisRun, StudySession } from "./contract";
+import type { AnalysisRun, StudyHistoryEntry, StudySession } from "./contract";
 import { analysisRuns, studySessions } from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
@@ -36,11 +36,21 @@ export class StudyService {
       searchKnowledge: (query) => knowledge.search({ query }),
       getKnowledge: (id) => knowledge.get(id),
     };
+    // The queue that would have finished these died with the previous process.
+    db.update(analysisRuns)
+      .set({ status: "interrupted" })
+      .where(inArray(analysisRuns.status, ["pending", "running"]))
+      .run();
   }
 
   start(): StudySession {
     const at = this.now();
-    const session = { id: crypto.randomUUID(), date: localDate(at), startedAt: at.toISOString() };
+    const session = {
+      id: crypto.randomUUID(),
+      date: localDate(at),
+      startedAt: at.toISOString(),
+      endedAt: null,
+    };
     this.db.insert(studySessions).values(session).run();
     return session;
   }
@@ -54,14 +64,34 @@ export class StudyService {
     return this.note.save(this.session(sessionId).date, text);
   }
 
-  getHistory(): StudySession[] {
-    return this.db.select().from(studySessions).orderBy(desc(studySessions.startedAt)).all();
+  // Each session with its latest Analysis Run, so its status survives leaving the screen.
+  getHistory(): StudyHistoryEntry[] {
+    const { input: _, ...runColumns } = getTableColumns(analysisRuns);
+    const latestRuns = new Map(
+      this.db
+        .select(runColumns)
+        .from(analysisRuns)
+        .orderBy(sql`${analysisRuns}.rowid`)
+        .all()
+        .map((run) => [run.sessionId, run]),
+    );
+    return this.db
+      .select()
+      .from(studySessions)
+      .orderBy(desc(studySessions.startedAt))
+      .all()
+      .map((session) => ({ ...session, analysisRun: latestRuns.get(session.id) ?? null }));
   }
 
   // Fixes the note blocks and utterances added or changed since earlier runs of the day, then
   // analyzes them in the background. Returns null when there is nothing new to analyze.
   finish(sessionId: string): AnalysisRun | null {
     const { date } = this.session(sessionId);
+    this.db
+      .update(studySessions)
+      .set({ endedAt: this.now().toISOString() })
+      .where(eq(studySessions.id, sessionId))
+      .run();
     const note = this.note.get(date);
     const utterances = (this.conversation.get(sessionId)?.utterances ?? []).map(
       ({ id, speaker, text, possiblyIncomplete }) => ({ id, speaker, text, possiblyIncomplete }),
@@ -77,17 +107,9 @@ export class StudyService {
     if (latest?.noteVersion === note.version && utterances.every((u) => tried.has(inputKey(u))))
       return toRun(latest);
 
-    const seen = new Set(
-      this.db
-        .select({ input: analysisRuns.input })
-        .from(analysisRuns)
-        .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
-        .where(and(eq(studySessions.date, date), ne(analysisRuns.status, "failed")))
-        .all()
-        .flatMap(({ input }) => [...input.noteBlocks, ...utterancesOf(input)].map(inputKey)),
-    );
+    const covered = this.coveredInputs(date);
     const isNew = (b: { id: string; text: string }) =>
-      b.text.trim() !== "" && !seen.has(inputKey(b));
+      b.text.trim() !== "" && !covered.has(inputKey(b));
     const input = {
       date,
       noteBlocks: note.blocks.filter(isNew),
@@ -95,24 +117,30 @@ export class StudyService {
     };
     if (input.noteBlocks.length === 0 && input.utterances.length === 0) return null;
 
-    const row = {
-      id: crypto.randomUUID(),
-      sessionId,
-      noteVersion: note.version,
-      input,
-      status: "pending" as const,
-      summary: null,
-      error: null,
+    return this.enqueue(sessionId, note.version, input);
+  }
+
+  // Analyzes a failed or interrupted run's saved input again under a new run ID, leaving out
+  // blocks and utterances a later finish or retry has already taken over.
+  retry(runId: string): AnalysisRun {
+    const run = this.runRow(runId);
+    if (run.status !== "failed" && run.status !== "interrupted") return toRun(run);
+    const covered = this.coveredInputs(run.input.date);
+    const isNew = (b: { id: string; text: string }) => !covered.has(inputKey(b));
+    const input = {
+      ...run.input,
+      noteBlocks: run.input.noteBlocks.filter(isNew),
+      utterances: utterancesOf(run.input).filter(isNew),
     };
-    this.db.insert(analysisRuns).values(row).run();
-    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, input));
-    return toRun(row);
+    if (input.noteBlocks.length === 0 && input.utterances.length === 0) {
+      const first = [...run.input.noteBlocks, ...utterancesOf(run.input)][0]!;
+      return toRun(covered.get(inputKey(first))!);
+    }
+    return this.enqueue(run.sessionId, run.noteVersion, input);
   }
 
   getAnalysisRun(id: string): AnalysisRun {
-    const row = this.db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
-    if (!row) throw new Error(`Unknown Analysis Run: ${id}`);
-    return toRun(row);
+    return toRun(this.runRow(id));
   }
 
   // Resolves once every queued analysis has been saved or has failed.
@@ -120,11 +148,58 @@ export class StudyService {
     return this.queue;
   }
 
+  // The latest live run on the date that analyzes each note block and utterance, keyed by ID and text.
+  private coveredInputs(date: string) {
+    const runs = this.db
+      .select(getTableColumns(analysisRuns))
+      .from(analysisRuns)
+      .innerJoin(studySessions, eq(analysisRuns.sessionId, studySessions.id))
+      .where(
+        and(
+          eq(studySessions.date, date),
+          notInArray(analysisRuns.status, ["failed", "interrupted"]),
+        ),
+      )
+      .orderBy(sql`${analysisRuns}.rowid`)
+      .all();
+    return new Map(
+      runs.flatMap((run) =>
+        [...run.input.noteBlocks, ...utterancesOf(run.input)].map((b) => [inputKey(b), run]),
+      ),
+    );
+  }
+
+  private enqueue(sessionId: string, noteVersion: number, input: AnalysisInput): AnalysisRun {
+    const row = {
+      id: crypto.randomUUID(),
+      sessionId,
+      noteVersion,
+      input,
+      status: "pending" as const,
+      summary: null,
+      error: null,
+    };
+    this.db.insert(analysisRuns).values(row).run();
+    this.queue = this.queue.then(() => this.analyze(row.id, sessionId, row.input));
+    return toRun(row);
+  }
+
   private async analyze(runId: string, sessionId: string, input: AnalysisInput): Promise<void> {
-    const setRun = (values: Partial<typeof analysisRuns.$inferInsert>, db = this.db) =>
-      db.update(analysisRuns).set(values).where(eq(analysisRuns.id, runId)).run();
+    // Moves the run on only from the expected status, so a run another process has since marked
+    // interrupted (and retried) can never land its result.
+    const advance = (
+      from: AnalysisRun["status"],
+      values: Partial<typeof analysisRuns.$inferInsert>,
+      db = this.db,
+    ) =>
+      db
+        .update(analysisRuns)
+        .set(values)
+        .where(and(eq(analysisRuns.id, runId), eq(analysisRuns.status, from)))
+        .returning({ id: analysisRuns.id })
+        .all().length === 1;
+    if (!advance("pending", { status: "running" })) return;
     try {
-      setRun({ status: "running" });
       const result = AnalysisResult.parse(await this.analyzer.analyze(input, this.lookup));
       const cutOff = new Set(input.utterances.filter((u) => u.possiblyIncomplete).map((u) => u.id));
       // An utterance cut off by a dropped call is unfinished, not wrong.
@@ -142,17 +217,25 @@ export class StudyService {
           })),
         );
         const corrections = findings.filter((f) => f.correction).length;
-        setRun(
+        const saved = advance(
+          "running",
           {
             status: "succeeded",
             summary: { newItems: created, reappearedItems: reappeared, corrections },
           },
           tx,
         );
+        if (!saved) throw new Error(`Analysis Run ${runId} is no longer running`);
       });
     } catch (e) {
-      setRun({ status: "failed", error: e instanceof Error ? e.message : String(e) });
+      advance("running", { status: "failed", error: e instanceof Error ? e.message : String(e) });
     }
+  }
+
+  private runRow(id: string) {
+    const row = this.db.select().from(analysisRuns).where(eq(analysisRuns.id, id)).get();
+    if (!row) throw new Error(`Unknown Analysis Run: ${id}`);
+    return row;
   }
 
   private session(id: string): StudySession {
@@ -182,7 +265,7 @@ function toKnowledgeSource(
   return { date: input.date, blockId: block.id, excerpt: block.text };
 }
 
-function toRun(row: typeof analysisRuns.$inferSelect): AnalysisRun {
+function toRun(row: Omit<typeof analysisRuns.$inferSelect, "input">): AnalysisRun {
   const { id, sessionId, noteVersion, status, summary, error } = row;
   return { id, sessionId, noteVersion, status, summary, error };
 }
