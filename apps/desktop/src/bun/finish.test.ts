@@ -197,3 +197,47 @@ test("a later finish on the same day analyzes only the blocks added or changed s
     ["ask him to help", "distinguish"],
   ]);
 });
+
+test("the completion summary counts new and reappearing items and corrections, keeping the original wording", async () => {
+  let now = new Date("2026-12-16T01:00:00Z");
+  let result = (input: AnalysisInput): AnalysisResult => ({
+    knowledge: chapterOneResult(input).knowledge.filter(
+      (f) => f.kind === "phrase" || f.kind === "distinction",
+    ),
+  });
+  const analyzer = new FixedAnalyzer((input) => result(input));
+  const app = bootstrap(join(dir, "kotoha.sqlite"), { analyzer, now: () => now });
+  const dec16 = app.study.start();
+  app.study.saveNote(dec16.id, chapterOneNote);
+  app.study.finish(dec16.id);
+  await app.study.idle();
+
+  const idOf = (kind: "phrase" | "distinction") => app.knowledge.search({ kind })[0]!.id;
+  const earlier = { phrase: idOf("phrase"), distinction: idOf("distinction") };
+  now = new Date("2026-12-18T01:00:00Z");
+  result = (input) => ({
+    knowledge: chapterOneResult(input).knowledge.map((f) =>
+      f.kind === "phrase" || f.kind === "distinction"
+        ? { ...f, existingItemId: earlier[f.kind] }
+        : f,
+    ),
+  });
+  const dec18 = app.study.start();
+  app.study.saveNote(dec18.id, chapterOneNote);
+  const run = app.study.finish(dec18.id)!;
+  await app.study.idle();
+  const summary = app.study.getAnalysisRun(run.id).summary;
+  const [example] = app.knowledge.search({ kind: "example" });
+  const note = app.study.openNote(dec18.id);
+  app.close();
+
+  expect(summary).toEqual({ newItems: 2, reappearedItems: 2, corrections: 1 });
+  expect(example!.corrections).toEqual([
+    {
+      original: "I asked to my neighbor for help.",
+      corrected: "I asked my neighbor for help.",
+      reason: "頼む相手は ask の直後に置く",
+    },
+  ]);
+  expect(note.blocks.map((b) => b.text).join("\n")).toBe(chapterOneNote);
+});
