@@ -23,6 +23,14 @@ export type UsageMove = {
   status: UsageStatus | null;
 };
 
+// A practicing usage chosen for the next conversation, with why and the days that showed it.
+export type PlanCandidate = {
+  usageId: string;
+  scene: string | null;
+  reason: string;
+  dates: string[];
+};
+
 export type LearningObservation = {
   id: string;
   date: string;
@@ -91,7 +99,8 @@ export function stateOf(
   };
 }
 
-const isStumble = (o: LearningObservation) => o.outcome === "mistaken" || o.outcome === "noEnglish";
+export const isStumble = (o: LearningObservation) =>
+  o.outcome === "mistaken" || o.outcome === "noEnglish";
 
 // Used unprompted on two different days in different scenes since the last stumble; a stumble
 // starts the count over but leaves the earlier successes in the history.

@@ -5,18 +5,23 @@ import type { DailyNote } from "@kotoha/note/contract";
 import { DailyNoteEditor, NoteBlocksView } from "@kotoha/note/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 
-import type {
-  AnalysisRun,
-  AnalysisSummary,
-  DeletionImpact,
-  DeletionScope,
-  DeletionTarget,
-  ExternalSend,
-  SplitOutcome,
-  StudyHistoryEntry,
-  StudySession,
-  UsageParts,
-  UsageSplit,
+import {
+  type AnalysisRun,
+  type AnalysisSummary,
+  copyTextOf,
+  type DeletionImpact,
+  type DeletionScope,
+  type DeletionTarget,
+  type ExternalSend,
+  type PracticePlan,
+  type PracticePlanState,
+  type PracticePlanText,
+  practiceTextLimit,
+  type SplitOutcome,
+  type StudyHistoryEntry,
+  type StudySession,
+  type UsageParts,
+  type UsageSplit,
 } from "./contract";
 
 export type StudyApi = {
@@ -487,6 +492,203 @@ export function SendHistory({ api }: { api: SendHistoryApi }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+export type PracticePlanApi = {
+  get(): Promise<PracticePlanState>;
+  regenerate(): Promise<PracticePlan>;
+  exclude(usageId: string): Promise<PracticePlan>;
+  edit(text: PracticePlanText): Promise<PracticePlan>;
+  discardEdit(): Promise<void>;
+};
+
+// The next conversation's themes and body: take themes out, edit, regenerate, copy, then start.
+export function PracticePlanView({ api, onStart }: { api: PracticePlanApi; onStart: () => void }) {
+  const [state, setState] = useState<PracticePlanState>();
+  const [status, setStatus] = useState<string>();
+
+  const refresh = useCallback(
+    () => api.get().then(setState, (e: unknown) => setStatus(String(e))),
+    [api],
+  );
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  const run = (action: () => Promise<unknown>, done?: string) =>
+    action().then(
+      () => {
+        setStatus(done);
+        return refresh();
+      },
+      (e: unknown) => setStatus(String(e)),
+    );
+
+  if (!state) return <p className="text-sm">{status ?? "読み込み中"}</p>;
+  const { current, proposal, error } = state;
+
+  return (
+    <section className="flex flex-col gap-6">
+      {error && (
+        <p className="rounded bg-amber-50 p-2 text-sm text-amber-800" role="alert">
+          前回の整理のあと、学習前提を作れませんでした（{error}）。
+          {current.id ? "前回の本文" : "定型文"}で会話を始められます。
+          <button
+            type="button"
+            onClick={() => void run(api.regenerate)}
+            className="ml-2 rounded border border-amber-700 px-2"
+          >
+            学習前提だけを再生成
+          </button>
+        </p>
+      )}
+      <Themes plan={current} onExclude={(id) => void run(() => api.exclude(id))} />
+      <PlanEditor
+        key={current.id ?? "fixed"}
+        plan={current}
+        onSave={(text) => void run(() => api.edit(text), "保存しました。次の会話で使います。")}
+        onCopy={(text) =>
+          void navigator.clipboard.writeText(copyTextOf(text)).then(
+            () => setStatus("本文をコピーしました"),
+            (e: unknown) => setStatus(`コピーできませんでした: ${String(e)}`),
+          )
+        }
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void run(api.regenerate, "再生成しました")}
+          className="rounded-lg border px-4 py-2"
+        >
+          再生成
+        </button>
+        <button
+          type="button"
+          onClick={onStart}
+          className="rounded-lg bg-emerald-600 px-5 py-2 font-medium text-white hover:bg-emerald-700"
+        >
+          会話を始める
+        </button>
+        {status && (
+          <p className="text-sm text-gray-700" role="status">
+            {status}
+          </p>
+        )}
+      </div>
+      {proposal && (
+        <section className="rounded-lg border border-indigo-200 p-4">
+          <h2 className="font-semibold">新しい候補</h2>
+          <p className="text-xs text-gray-600">
+            編集した本文はそのまま使います。新しい候補を使うときだけ切り替えてください。
+          </p>
+          <Themes plan={proposal} />
+          <pre className="mt-2 text-sm whitespace-pre-wrap">{copyTextOf(proposal)}</pre>
+          <button
+            type="button"
+            onClick={() => void run(api.discardEdit, "新しい候補に切り替えました")}
+            className="mt-2 rounded-lg border px-4 py-2"
+          >
+            この候補に切り替える
+          </button>
+        </section>
+      )}
+    </section>
+  );
+}
+
+function Themes({
+  plan,
+  onExclude,
+}: {
+  plan: PracticePlan;
+  onExclude?: (usageId: string) => void;
+}) {
+  if (plan.themes.length === 0)
+    return (
+      <p className="text-sm text-gray-700">
+        まだ練習テーマはありません。最初は自由な会話から始めます。
+      </p>
+    );
+  return (
+    <ol className="mt-2 space-y-3">
+      {plan.themes.map((t) => (
+        <li key={t.usageId} className="rounded border border-gray-200 p-3 text-sm">
+          <p className="font-semibold">
+            {t.pattern} <span className="font-normal text-gray-600">— {t.meaning}</span>
+          </p>
+          {t.scene && <p>場面: {t.scene}</p>}
+          <p className="text-gray-700">
+            選んだ理由: {t.reason}
+            {t.dates.length > 0 && `（${t.dates.join("・")}）`}
+          </p>
+          {onExclude && (
+            <button
+              type="button"
+              onClick={() => onExclude(t.usageId)}
+              className="mt-1 rounded border px-2 text-xs"
+            >
+              候補から外す
+            </button>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function PlanEditor({
+  plan,
+  onSave,
+  onCopy,
+}: {
+  plan: PracticePlan;
+  onSave: (text: PracticePlanText) => void;
+  onCopy: (text: PracticePlanText) => void;
+}) {
+  const [chat, setChat] = useState(plan.chat);
+  const [practice, setPractice] = useState(plan.practice ?? "");
+  const text = { chat, practice: practice.trim() ? practice : null };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave(text);
+      }}
+      className="flex flex-col gap-3"
+    >
+      <p className="text-xs text-gray-600">
+        {plan.edited ? "編集した本文" : "自動で作った本文"}
+        {plan.createdAt && `（${new Date(plan.createdAt).toLocaleString()}）`}
+      </p>
+      <label className="flex flex-col text-sm">
+        雑談の進め方
+        <textarea
+          value={chat}
+          onChange={(e) => setChat(e.target.value)}
+          maxLength={2000}
+          rows={3}
+          className="mt-1 rounded border px-2 py-1"
+        />
+      </label>
+      <label className="flex flex-col text-sm">
+        練習の進め方（「練習に移る」で GPT-Live に送ります）
+        <textarea
+          value={practice}
+          onChange={(e) => setPractice(e.target.value)}
+          maxLength={practiceTextLimit}
+          rows={6}
+          className="mt-1 rounded border px-2 py-1"
+        />
+      </label>
+      <div className="flex gap-3">
+        <button type="submit" className="rounded-lg bg-indigo-600 px-4 py-2 text-white">
+          本文を保存
+        </button>
+        <button type="button" onClick={() => onCopy(text)} className="rounded-lg border px-4 py-2">
+          本文をコピー（外部の ChatGPT 用）
+        </button>
+      </div>
+    </form>
   );
 }
 

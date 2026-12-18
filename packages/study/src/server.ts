@@ -25,6 +25,7 @@ import {
   isNull,
   lt,
   notInArray,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
@@ -36,8 +37,12 @@ import {
   type DeletionTarget,
   type ExternalSend,
   type HeldFragment,
-  type StudyHistoryEntry,
+  type PracticePlan,
+  type PracticePlanState,
+  PracticePlanText,
+  type PracticeTheme,
   type SplitOutcome,
+  type StudyHistoryEntry,
   type StudySession,
   type UsageParts,
   UsageSplit,
@@ -46,6 +51,7 @@ import {
   analysisRuns,
   externalSends,
   heldFragments,
+  practicePlans,
   studySessions,
   usageMerges,
   usageSplits,
@@ -53,8 +59,31 @@ import {
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
 
+export type WritePracticePlan = (themes: PracticeTheme[]) => PracticePlanText;
+
+const sceneChars = 60;
+const patternChars = 50;
+
+// A fixed Japanese template in the spirit of SPEC chapter 4; one question per scene, one short hint.
+export const templatePracticePlan: WritePracticePlan = (themes) => ({
+  chat: "まず英語で自由に話してください。練習のテーマや狙いの表現は、私が練習に移るまで先に伝えないでください。日本語の説明は頼んだときだけ短くお願いします。",
+  practice:
+    themes.length === 0
+      ? null
+      : [
+          "練習に移ったら、次の場面を一つずつ出して、私がどう言うかを一問ずつ聞いてください。",
+          ...themes.map(
+            (t, i) =>
+              `${i + 1}. ${(t.scene ?? `「${t.meaning}」を伝えたい`).slice(0, sceneChars)}場面（狙い: ${t.pattern.slice(0, patternChars)}）`,
+          ),
+          "質問に狙いの表現を入れないでください。私が話し終えてから、誤りがあれば短いヒントを一度だけください。答えを求められたら、すぐにお手本を言ってください。",
+        ].join("\n"),
+});
+
 export class StudyService {
   private queue = Promise.resolve();
+  // Lost on restart; the previous plan, or the fixed one, stays usable either way.
+  private planError: string | null = null;
 
   constructor(
     private readonly db: BunSQLiteDatabase,
@@ -64,6 +93,7 @@ export class StudyService {
     private readonly conversation: ConversationService,
     private readonly analyzer: LearningAnalyzer,
     private readonly now: () => Date = () => new Date(),
+    private readonly writePlan: WritePracticePlan = templatePracticePlan,
   ) {
     // The queue that would have finished these died with the previous process.
     db.update(analysisRuns)
@@ -79,6 +109,7 @@ export class StudyService {
       date: localDate(at),
       startedAt: at.toISOString(),
       endedAt: null,
+      practicePlanId: null,
     };
     this.db.insert(studySessions).values(session).run();
     return session;
@@ -259,6 +290,7 @@ export class StudyService {
       const { usageIds, sources } = this.knowledge.retractCorrection(tx, itemId, correction);
       this.learner.retractMistakes(tx, usageIds, new Set(sources.map(sourceId)));
     });
+    this.refreshPlan();
   }
 
   usageParts(usageId: string): UsageParts {
@@ -374,7 +406,9 @@ export class StudyService {
   }
 
   delete(target: DeletionTarget, scope: DeletionScope = noExtras): DeletionImpact {
-    return this.db.transaction((tx) => this.remove(tx, target, scope));
+    const impact = this.db.transaction((tx) => this.remove(tx, target, scope));
+    this.refreshPlan();
+    return impact;
   }
 
   private remove(
@@ -482,6 +516,72 @@ export class StudyService {
       item.usages.map((u) => u.id),
       rating,
     );
+    this.refreshPlan();
+  }
+
+  getPracticePlan(): PracticePlanState {
+    const { generated, edit } = this.latestPlans();
+    const proposal = edit && generated && generated.id !== edit.basedOn ? generated : null;
+    return {
+      current: toPlan(edit ?? generated) ?? {
+        ...templatePracticePlan([]),
+        id: null,
+        createdAt: null,
+        themes: [],
+        edited: false,
+      },
+      proposal: toPlan(proposal),
+      error: this.planError,
+    };
+  }
+
+  // Chooses the themes again from the learner's state, keeping out what the learner took out.
+  generatePracticePlan(): PracticePlan {
+    return this.writeNewPlan(this.latestPlans().generated?.excluded ?? []);
+  }
+
+  excludeFromPracticePlan(usageId: string): PracticePlan {
+    return this.writeNewPlan([...(this.latestPlans().generated?.excluded ?? []), usageId]);
+  }
+
+  // Saved as the learner's own version, which later generated plans never overwrite.
+  editPracticePlan(text: PracticePlanText): PracticePlan {
+    const { chat, practice } = PracticePlanText.parse(text);
+    const { generated, edit } = this.latestPlans();
+    const row = {
+      id: crypto.randomUUID(),
+      createdAt: this.now().toISOString(),
+      edited: true,
+      basedOn: edit ? edit.basedOn : (generated?.id ?? null),
+      themes: (edit ?? generated)?.themes ?? [],
+      excluded: [],
+      chat,
+      practice: practice?.trim() ? practice : null,
+    };
+    this.db.insert(practicePlans).values(row).run();
+    return toPlan(row)!;
+  }
+
+  // Gives up the learner's edit for the newest generated plan.
+  discardPracticePlanEdit(): void {
+    this.db
+      .update(practicePlans)
+      .set({ discardedAt: this.now().toISOString() })
+      .where(and(eq(practicePlans.edited, true), isNull(practicePlans.discardedAt)))
+      .run();
+  }
+
+  // What GPT-Live gets on 練習に移る; null when the plan has nothing to practice.
+  startPractice(sessionId: string): string | null {
+    this.session(sessionId);
+    const { current } = this.getPracticePlan();
+    if (current.practice === null) return null;
+    this.db
+      .update(studySessions)
+      .set({ practicePlanId: current.id })
+      .where(eq(studySessions.id, sessionId))
+      .run();
+    return current.practice;
   }
 
   getAnalysisRun(id: string): AnalysisRun {
@@ -663,7 +763,57 @@ export class StudyService {
       });
     } catch (e) {
       advance("running", { status: "failed", error: e instanceof Error ? e.message : String(e) });
+      return;
     }
+    // New results start a fresh plan; what the learner took out last time may come back.
+    this.refreshPlan([]);
+  }
+
+  // Follows a change in the learner's state; a learner's edit keeps it as a proposal beside it.
+  // A failure leaves the learning saved and the previous plan in use.
+  private refreshPlan(excluded = this.latestPlans().generated?.excluded ?? []) {
+    try {
+      this.writeNewPlan(excluded);
+    } catch (e) {
+      this.planError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  private writeNewPlan(excluded: string[]): PracticePlan {
+    const candidates = this.learner.planCandidates(excluded);
+    const usages = new Map(
+      this.knowledge.usages(candidates.map((c) => c.usageId)).map((u) => [u.id, u]),
+    );
+    const themes = candidates.flatMap(({ usageId, ...why }) => {
+      const usage = usages.get(usageId);
+      return usage ? [{ usageId, pattern: usage.pattern, meaning: usage.meaning, ...why }] : [];
+    });
+    const row = {
+      id: crypto.randomUUID(),
+      createdAt: this.now().toISOString(),
+      edited: false,
+      basedOn: null,
+      themes,
+      excluded,
+      ...PracticePlanText.parse(this.writePlan(themes)),
+    };
+    this.db.insert(practicePlans).values(row).run();
+    this.planError = null;
+    return toPlan(row)!;
+  }
+
+  private latestPlans() {
+    const latest = (where: SQL | undefined) =>
+      this.db
+        .select()
+        .from(practicePlans)
+        .where(where)
+        .orderBy(desc(sql`${practicePlans}.rowid`))
+        .get();
+    return {
+      generated: latest(eq(practicePlans.edited, false)),
+      edit: latest(and(eq(practicePlans.edited, true), isNull(practicePlans.discardedAt))),
+    };
   }
 
   private runRow(id: string, db = this.db) {
@@ -718,11 +868,12 @@ const utterancesOf = (input: AnalysisInput) => input.utterances ?? [];
 function analyzable(conversation: ConversationView | undefined): AnalysisInput["utterances"] {
   return (conversation?.utterances ?? [])
     .filter((u) => !isBookmarkCommand(u))
-    .map(({ id, speaker, text, possiblyIncomplete }) => ({
+    .map(({ id, speaker, text, possiblyIncomplete, section }) => ({
       id,
       speaker,
       text,
       possiblyIncomplete,
+      ...(section === "practice" && { section }),
     }));
 }
 
@@ -786,6 +937,12 @@ function toKnowledgeSource(
   const block = input.noteBlocks.find((b) => b.id === source.blockId);
   if (!block) throw new Error(`Analysis cited a note block it was not given: ${source.blockId}`);
   return { date: input.date, blockId: block.id, excerpt: block.text };
+}
+
+function toPlan(row: typeof practicePlans.$inferInsert | undefined | null): PracticePlan | null {
+  if (!row) return null;
+  const { id, createdAt, themes, chat, practice = null, edited } = row;
+  return { id, createdAt, themes, chat, practice, edited };
 }
 
 function toRun(row: Omit<typeof analysisRuns.$inferSelect, "input">): AnalysisRun {

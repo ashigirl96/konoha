@@ -9,10 +9,12 @@ import {
   type LearnerState,
   type LearningObservation,
   type NewObservation,
+  type PlanCandidate,
   type SelfAssessment,
   type UsageMove,
   type UsageStatus,
   isMastered,
+  isStumble,
   labelOf,
   practiceLimit,
   proficiencyOf,
@@ -166,7 +168,7 @@ export class LearnerService {
   state(usageId: string): LearnerState {
     return (
       this.standings(this.db).find((s) => s.state.usageId === usageId) ??
-      standing(usageId, [], undefined, null)
+      standing(usageId, [], undefined, undefined)
     ).state;
   }
 
@@ -301,6 +303,38 @@ export class LearnerService {
     tx.update(selfAssessments).set({ usageIds }).where(eq(selfAssessments.id, id)).run();
   }
 
+  // At most two practicing usages worth drilling next, most pressing first.
+  planCandidates(exclude: string[] = []): PlanCandidate[] {
+    const today = this.now().toLocaleDateString("sv-SE");
+    const since = new Date(Date.parse(today) - planWindowDays * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    return this.standings(this.db)
+      .filter((s) => s.state.status === "practicing" && !exclude.includes(s.state.usageId))
+      .flatMap((s) => {
+        const why = whyPractice(s, since);
+        return why
+          ? [{ ...why, s, said: s.assessedOn >= since && s.state.selfAssessment === "said" }]
+          : [];
+      })
+      .toSorted(
+        (a, b) =>
+          Number(a.said) - Number(b.said) ||
+          a.tier - b.tier ||
+          (b.dates.at(-1) ?? "").localeCompare(a.dates.at(-1) ?? ""),
+      )
+      .slice(0, planThemeLimit)
+      .map(({ s, reason, dates }) => {
+        const last = s.history.findLast((o) => o.scene ?? o.intent);
+        return {
+          usageId: s.state.usageId,
+          scene: last?.scene ?? last?.intent ?? null,
+          reason,
+          dates,
+        };
+      });
+  }
+
   // Frees the slots of usages that no longer need practice and fills the open ones with candidates.
   // Run it in every transaction that changes history, so the slots always match it.
   refill(tx: BunSQLiteDatabase): void {
@@ -342,7 +376,7 @@ export class LearnerService {
         .from(selfAssessments)
         .orderBy(selfAssessments.at, sql`rowid`)
         .all()
-        .flatMap((a) => a.usageIds.map((id) => [id, a.rating] as const)),
+        .flatMap((a) => a.usageIds.map((id) => [id, a] as const)),
     );
     const rows = new Map(
       db
@@ -353,7 +387,7 @@ export class LearnerService {
     );
     const ids = new Set([...histories.keys(), ...assessed.keys(), ...rows.keys()]);
     return [...ids].map((id) =>
-      standing(id, histories.get(id) ?? [], rows.get(id), assessed.get(id) ?? null),
+      standing(id, histories.get(id) ?? [], rows.get(id), assessed.get(id)),
     );
   }
 
@@ -392,19 +426,39 @@ const rank = ({ state }: Standing) =>
 const byPriority = (a: Standing, b: Standing) =>
   rank(a) - rank(b) || b.lastSeenOn.localeCompare(a.lastSeenOn);
 
+const planWindowDays = 14;
+const planThemeLimit = 2;
+
+// Why a practicing usage is worth a theme, ranked by tier; a single question alone is not enough.
+function whyPractice(s: Standing, since: string) {
+  if (s.state.selfAssessment === "again" && s.assessedOn >= since)
+    return { tier: 0, reason: "復習で「もう一度」を選んだ", dates: [s.assessedOn] };
+  const days = [...new Set(s.history.filter(isStumble).map((o) => o.date))];
+  if (days.length >= 2 && days.at(-1)! >= since)
+    return { tier: 1, reason: "別の日にもつまずいた", dates: days.slice(-3) };
+  if (s.state.byLearner) return { tier: 2, reason: "練習したい表現として選んだ", dates: [] };
+  const mistaken = s.history.findLast((o) => o.outcome === "mistaken" && o.date >= since);
+  if (mistaken) return { tier: 3, reason: "最近、誤った形で言った", dates: [mistaken.date] };
+  return null;
+}
+
 type Standing = {
   state: { usageId: string } & LearnerState;
   // An automatically filled practice slot.
   slot: boolean;
   lastSeenOn: string;
+  history: LearningObservation[];
+  // Local date of the last review; empty when never reviewed.
+  assessedOn: string;
 };
 
 function standing(
   usageId: string,
   history: LearningObservation[],
   row: typeof usageStatuses.$inferSelect | undefined,
-  selfAssessment: SelfAssessment | null,
+  assessment: { rating: SelfAssessment; at: string } | undefined,
 ): Standing {
+  const selfAssessment = assessment?.rating ?? null;
   const state = stateOf(history);
   let status: UsageStatus | null = null;
   if (row?.byLearner) status = row.status;
@@ -415,5 +469,7 @@ function standing(
     state: { usageId, ...state, status, byLearner: row?.byLearner ?? false, selfAssessment },
     slot: row !== undefined && !row.byLearner,
     lastSeenOn: history.at(-1)?.date ?? "",
+    history,
+    assessedOn: assessment ? new Date(assessment.at).toLocaleDateString("sv-SE") : "",
   };
 }

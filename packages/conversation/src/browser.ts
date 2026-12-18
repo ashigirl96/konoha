@@ -1,4 +1,4 @@
-import { RecordedEvent } from "./contract";
+import { RecordedEvent, type Section } from "./contract";
 
 export class Outbox<T> {
   private pending: T[] = [];
@@ -50,6 +50,9 @@ export type LiveCallState = {
   status: "connecting" | "live" | "closing" | "ended" | "lost" | "failed";
   mic: "pending" | "on" | "denied";
   muted: boolean;
+  // The section GPT-Live last acknowledged; a requested switch is pending until then.
+  section: Section;
+  switching: boolean;
   unsaved: number;
   error?: string;
 };
@@ -58,7 +61,14 @@ const closeTimeoutMs = 15_000;
 const iceTimeoutMs = 10_000;
 
 export class LiveCall {
-  state: LiveCallState = { status: "connecting", mic: "pending", muted: false, unsaved: 0 };
+  state: LiveCallState = {
+    status: "connecting",
+    mic: "pending",
+    muted: false,
+    section: "chat",
+    switching: false,
+    unsaved: 0,
+  };
   private readonly pc = new RTCPeerConnection();
   private readonly channel = this.pc.createDataChannel("oai-events");
   private readonly audio = new Audio();
@@ -69,6 +79,7 @@ export class LiveCall {
   private finishing?: Promise<void>;
   private lastFragment?: string;
   private bookmarkPending = false;
+  private readonly switches = new Map<string, Section>();
 
   constructor(
     private readonly api: LiveCallApi,
@@ -133,6 +144,20 @@ export class LiveCall {
     });
   }
 
+  switchTo(section: Section, instructions: string) {
+    const id = crypto.randomUUID();
+    this.switches.set(id, section);
+    this.update({ switching: true });
+    this.channel.send(
+      JSON.stringify({
+        type: "session.instructions.append",
+        event_id: id,
+        delegation_id: null,
+        content: instructions,
+      }),
+    );
+  }
+
   async hangUp() {
     if (this.state.status !== "live") return this.finish("ended");
     this.update({ status: "closing" });
@@ -145,16 +170,47 @@ export class LiveCall {
     await this.finish("ended");
   }
 
-  private receive(event: { type: string }) {
+  private receive(event: {
+    type: string;
+    event_id?: string;
+    client_event_id?: string;
+    start_ms?: number;
+    error?: { message: string; client_event_id?: string };
+  }) {
     if (event.type === "session.started") this.update({ status: "live" });
+    this.settleSwitch(event);
     if (event.type === "session.closed") this.closed.resolve();
     const recorded = RecordedEvent.safeParse(event);
-    // Bookmarks come only from this app, never from the server.
-    if (!recorded.success || recorded.data.type === "bookmark.shortcut") return;
+    // Bookmarks and sections come only from this app, never from the server.
+    if (
+      !recorded.success ||
+      recorded.data.type === "bookmark.shortcut" ||
+      recorded.data.type === "section.started"
+    )
+      return;
     this.outbox.push(recorded.data);
     if (recorded.data.type !== "session.closed") {
       this.lastFragment = recorded.data.event_id;
       if (this.bookmarkPending) this.bookmark();
+    }
+  }
+
+  // The section starts where GPT-Live says it took the instructions, so earlier speech stays in the old one.
+  private settleSwitch(event: Parameters<LiveCall["receive"]>[0]) {
+    const id = event.client_event_id ?? event.error?.client_event_id;
+    const section = id && this.switches.get(id);
+    if (!id || !section) return;
+    this.switches.delete(id);
+    if (event.type === "session.instructions.appended") {
+      this.outbox.push({
+        type: "section.started",
+        event_id: event.event_id!,
+        section,
+        start_ms: event.start_ms!,
+      });
+      this.update({ section, switching: false });
+    } else if (event.type === "error") {
+      this.update({ switching: false, error: event.error?.message });
     }
   }
 

@@ -24,6 +24,9 @@ import type {
   DeletionScope,
   DeletionTarget,
   ExternalSend,
+  PracticePlan,
+  PracticePlanState,
+  PracticePlanText,
   SplitOutcome,
   StudyHistoryEntry,
   StudySession,
@@ -65,6 +68,12 @@ export type AppRPC = {
       "study.sends": { params: undefined; response: ExternalSend[] };
       "study.deleteSends": { params: { ids: string[] }; response: void };
       "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
+      "study.practicePlan": { params: undefined; response: PracticePlanState };
+      "study.generatePracticePlan": { params: undefined; response: PracticePlan };
+      "study.excludeFromPracticePlan": { params: { usageId: string }; response: PracticePlan };
+      "study.editPracticePlan": { params: { text: PracticePlanText }; response: PracticePlan };
+      "study.discardPracticePlanEdit": { params: undefined; response: void };
+      "study.startPractice": { params: { sessionId: string }; response: string | null };
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
@@ -150,6 +159,14 @@ export function requestHandlers({
     "study.deleteSends": ({ ids }: { ids: string[] }) => study.deleteSends(ids),
     "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
       study.review(itemId, rating),
+    "study.practicePlan": () => study.getPracticePlan(),
+    "study.generatePracticePlan": () => study.generatePracticePlan(),
+    "study.excludeFromPracticePlan": ({ usageId }: { usageId: string }) =>
+      study.excludeFromPracticePlan(usageId),
+    "study.editPracticePlan": ({ text }: { text: PracticePlanText }) =>
+      study.editPracticePlan(text),
+    "study.discardPracticePlanEdit": () => study.discardPracticePlanEdit(),
+    "study.startPractice": ({ sessionId }: { sessionId: string }) => study.startPractice(sessionId),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
     "library.deletionImpact": ({ itemId }: { itemId: string }) =>
       knowledge.itemDeletionImpact(itemId),
