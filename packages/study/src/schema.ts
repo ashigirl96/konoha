@@ -2,7 +2,7 @@ import type { AnalysisInput } from "@kotoha/analysis/contract";
 import type { KnowledgeSource } from "@kotoha/knowledge/contract";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-import type { AnalysisRun, AnalysisSummary } from "./contract";
+import type { AnalysisRun, AnalysisSummary, ExternalSend } from "./contract";
 
 export const studySessions = sqliteTable("study_sessions", {
   id: text("id").primaryKey(),
@@ -36,4 +36,11 @@ export const heldFragments = sqliteTable("held_fragments", {
   reason: text("reason").notNull(),
   sources: text("sources", { mode: "json" }).$type<KnowledgeSource[]>().notNull(),
   settledByRunId: text("settled_by_run_id").references(() => analysisRuns.id),
+});
+
+export const externalSends = sqliteTable("external_sends", {
+  id: text("id").primaryKey(),
+  sentAt: text("sent_at").notNull(),
+  destination: text("destination").$type<ExternalSend["destination"]>().notNull(),
+  scope: text("scope", { mode: "json" }).$type<ExternalSend["scope"]>().notNull(),
 });

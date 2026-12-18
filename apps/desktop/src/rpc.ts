@@ -18,7 +18,15 @@ import type {
   UsageStatus,
 } from "@kotoha/learner/contract";
 import type { DailyNote } from "@kotoha/note/contract";
-import type { AnalysisRun, StudyHistoryEntry, StudySession } from "@kotoha/study/contract";
+import type {
+  AnalysisRun,
+  DeletionImpact,
+  DeletionScope,
+  DeletionTarget,
+  ExternalSend,
+  StudyHistoryEntry,
+  StudySession,
+} from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
 
 import type { bootstrap } from "./bun/bootstrap";
@@ -43,11 +51,26 @@ export type AppRPC = {
         response: KnowledgeItem;
       };
       "learner.retract": { params: { observationId: string }; response: void };
+      "study.deletionImpact": {
+        params: { target: DeletionTarget; scope?: DeletionScope };
+        response: DeletionImpact;
+      };
+      "study.delete": {
+        params: { target: DeletionTarget; scope?: DeletionScope };
+        response: DeletionImpact;
+      };
+      "study.sends": { params: undefined; response: ExternalSend[] };
+      "study.deleteSends": { params: { ids: string[] }; response: void };
       "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
       };
+      "library.deletionImpact": {
+        params: { itemId: string };
+        response: { sources: number; usages: number };
+      };
+      "library.delete": { params: { itemId: string }; response: void };
       "learner.usageHistory": {
         params: { usageId: string };
         response: { state: LearnerState; observations: LabeledObservation[] };
@@ -110,9 +133,18 @@ export function requestHandlers({
       knowledge.unprotect(id, EditableField.parse(field)),
     "learner.retract": ({ observationId }: { observationId: string }) =>
       learner.retract(observationId),
+    "study.deletionImpact": (p: { target: DeletionTarget; scope?: DeletionScope }) =>
+      study.deletionImpact(p.target, p.scope),
+    "study.delete": (p: { target: DeletionTarget; scope?: DeletionScope }) =>
+      study.delete(p.target, p.scope),
+    "study.sends": () => study.sends(),
+    "study.deleteSends": ({ ids }: { ids: string[] }) => study.deleteSends(ids),
     "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
       study.review(itemId, rating),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
+    "library.deletionImpact": ({ itemId }: { itemId: string }) =>
+      knowledge.itemDeletionImpact(itemId),
+    "library.delete": ({ itemId }: { itemId: string }) => knowledge.deleteItem(itemId),
     "learner.usageHistory": ({ usageId }: { usageId: string }) => ({
       state: learner.state(usageId),
       observations: learner.history(usageId),

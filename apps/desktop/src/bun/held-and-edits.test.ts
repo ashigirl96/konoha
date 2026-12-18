@@ -526,3 +526,23 @@ test("unstarring an analyzed line reviews just the exchange around it, dropping 
   expect(state.stumbles).toBe(1);
   expect(after).toMatchObject({ meaning: "助けを頼んだ", sources: item!.sources });
 });
+
+test("deleting a conversation also deletes the held fragments quoting it", async () => {
+  const analyzer = new LookingAnalyzer((input) => ({
+    knowledge: [],
+    held: [{ excerpt: "bank?", reason: "meaning_unsettled", sources: [said(input, "bank?")] }],
+  }));
+  const app = open(analyzer);
+  const study = app.study.start();
+  await talk(app, study.id, [["me", "bank?"]]);
+  app.study.finish(study.id);
+  await app.study.idle();
+  const before = heldOf(app, study.id).length;
+
+  app.study.delete({ type: "conversation", sessionId: study.id });
+  const after = heldOf(app, study.id);
+  app.close();
+
+  expect(before).toBe(1);
+  expect(after).toEqual([]);
+});

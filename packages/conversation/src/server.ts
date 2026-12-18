@@ -109,6 +109,7 @@ export class ConversationService {
     private readonly secrets: SecretStore = Bun.secrets,
     private readonly createLiveSession: CreateLiveSession = createOpenAiLiveSession,
     private readonly now: () => Date = () => new Date(),
+    private readonly onSend: (studySessionId: string) => void = () => {},
   ) {}
 
   async hasApiKey() {
@@ -138,6 +139,7 @@ export class ConversationService {
     if (!apiKey) throw new Error("OpenAI API key is not configured");
     // A study keeps the settings of its first connection, so changes apply from the next study.
     const settings = this.studySettings(studySessionId) ?? this.getSettings();
+    this.onSend(studySessionId);
     const live = await this.createLiveSession({
       apiKey,
       instructions: instructionsFor(settings),
@@ -283,6 +285,28 @@ export class ConversationService {
         ),
       )
       .run();
+  }
+
+  // Runs inside the caller's transaction: the transcript, bookmarks and connections all go.
+  delete(tx: BunSQLiteDatabase, studySessionId: string) {
+    const conversation = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.studySessionId, studySessionId))
+      .get();
+    if (!conversation) return;
+    const connectionIds = tx
+      .select({ id: liveConnections.id })
+      .from(liveConnections)
+      .where(eq(liveConnections.conversationId, conversation.id))
+      .all()
+      .map((c) => c.id);
+    tx.delete(bookmarks).where(inArray(bookmarks.connectionId, connectionIds)).run();
+    tx.delete(transcriptFragments)
+      .where(inArray(transcriptFragments.connectionId, connectionIds))
+      .run();
+    tx.delete(liveConnections).where(eq(liveConnections.conversationId, conversation.id)).run();
+    tx.delete(conversations).where(eq(conversations.id, conversation.id)).run();
   }
 
   private connection(id: string) {
