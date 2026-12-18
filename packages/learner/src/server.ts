@@ -10,6 +10,7 @@ import {
   type LearningObservation,
   type NewObservation,
   type SelfAssessment,
+  type UsageMove,
   type UsageStatus,
   isMastered,
   labelOf,
@@ -200,6 +201,59 @@ export class LearnerService {
         tx.insert(usageStatuses).values({ usageId, status, byLearner: true }).run();
       this.refill(tx);
     });
+  }
+
+  // Runs inside the caller's transaction: hands all of `from`'s history and reviews to `into`.
+  mergeUsage(tx: BunSQLiteDatabase, from: string, into: string): UsageMove {
+    const observationIds = tx
+      .select({ id: learningObservations.id })
+      .from(learningObservations)
+      .where(eq(learningObservations.usageId, from))
+      .all()
+      .map((o) => o.id);
+    this.moveObservations(tx, observationIds, into);
+    const reviews = tx
+      .select({ id: selfAssessments.id, usageIds: selfAssessments.usageIds })
+      .from(selfAssessments)
+      .all()
+      .filter((a) => a.usageIds.includes(from));
+    for (const { id, usageIds } of reviews)
+      this.setReviewUsages(tx, id, [...new Set(usageIds.map((u) => (u === from ? into : u)))]);
+    const row = tx.select().from(usageStatuses).where(eq(usageStatuses.usageId, from)).get();
+    tx.delete(usageStatuses).where(eq(usageStatuses.usageId, from)).run();
+    this.refill(tx);
+    return { observationIds, reviews, status: row?.byLearner ? row.status : null };
+  }
+
+  // Runs inside the caller's transaction: gives back what mergeUsage moved and `into` still holds.
+  unmergeUsage(tx: BunSQLiteDatabase, from: string, into: string, move: UsageMove): void {
+    tx.update(learningObservations)
+      .set({ usageId: from })
+      .where(
+        and(
+          inArray(learningObservations.id, move.observationIds),
+          eq(learningObservations.usageId, into),
+        ),
+      )
+      .run();
+    for (const { id, usageIds } of move.reviews) this.setReviewUsages(tx, id, usageIds);
+    if (move.status)
+      tx.insert(usageStatuses)
+        .values({ usageId: from, status: move.status, byLearner: true })
+        .onConflictDoNothing()
+        .run();
+    this.refill(tx);
+  }
+
+  private moveObservations(tx: BunSQLiteDatabase, ids: string[], usageId: string | null) {
+    tx.update(learningObservations)
+      .set({ usageId })
+      .where(inArray(learningObservations.id, ids))
+      .run();
+  }
+
+  private setReviewUsages(tx: BunSQLiteDatabase, id: string, usageIds: string[]) {
+    tx.update(selfAssessments).set({ usageIds }).where(eq(selfAssessments.id, id)).run();
   }
 
   // Frees the slots of usages that no longer need practice and fills the open ones with candidates.

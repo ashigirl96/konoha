@@ -1,6 +1,7 @@
 import type { AnalysisInput } from "@kotoha/analysis/contract";
-import type { KnowledgeSource } from "@kotoha/knowledge/contract";
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { ItemMove, KnowledgeSource } from "@kotoha/knowledge/contract";
+import type { UsageMove } from "@kotoha/learner/contract";
+import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 import type { AnalysisRun, AnalysisSummary, ExternalSend } from "./contract";
 
@@ -44,3 +45,23 @@ export const externalSends = sqliteTable("external_sends", {
   destination: text("destination").$type<ExternalSend["destination"]>().notNull(),
   scope: text("scope", { mode: "json" }).$type<ExternalSend["scope"]>().notNull(),
 });
+
+// An analysis merged one usage into another; what moved is kept so the learner can undo it.
+export const usageMerges = sqliteTable("usage_merges", {
+  id: text("id").primaryKey(),
+  fromUsageId: text("from_usage_id").notNull(),
+  intoUsageId: text("into_usage_id").notNull(),
+  items: text("items", { mode: "json" }).$type<ItemMove>().notNull(),
+  history: text("history", { mode: "json" }).$type<UsageMove>().notNull(),
+  mergedAt: text("merged_at").notNull(),
+});
+
+// Usages the learner pulled apart, by undoing a merge or splitting one; analysis never merges them.
+export const usageSplits = sqliteTable(
+  "usage_splits",
+  {
+    fromUsageId: text("from_usage_id").notNull(),
+    intoUsageId: text("into_usage_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.fromUsageId, t.intoUsageId] })],
+);
