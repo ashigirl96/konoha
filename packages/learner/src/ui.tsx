@@ -55,12 +55,12 @@ export function UsageHistory({
                 </p>
                 {o.sources.map((s) => (
                   <button
-                    key={"blockId" in s ? s.blockId : s.utteranceId}
+                    key={"blockId" in s ? s.blockId : (s.bookmarkId ?? s.utteranceId)}
                     type="button"
                     onClick={() => onOpenSource(s)}
                     className="block text-left text-indigo-700 hover:underline"
                   >
-                    {"blockId" in s ? "メモ" : "発言"}: {s.excerpt}
+                    {"blockId" in s ? "メモ" : s.bookmarkId ? "星" : "発言"}: {s.excerpt}
                   </button>
                 ))}
               </li>

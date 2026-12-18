@@ -322,3 +322,47 @@ test.each([
   expect(failed).toMatchObject({ status: "failed", error: expect.stringContaining(error) });
   expect([library, stumbles]).toEqual([[], []]);
 });
+
+test("the same stumble said, starred and written down keeps three pieces of evidence and counts once", async () => {
+  const slip = "I asked to my neighbor for help.";
+  const analyzer = new LookingAnalyzer((input) => ({
+    usages: [{ key: "ask", ...ask }],
+    knowledge: [],
+    observations: [
+      {
+        usageKey: "ask",
+        outcome: "mistaken",
+        support: "none",
+        sources: [said(input, slip), { type: "note", blockId: input.noteBlocks[0]!.id }],
+      },
+    ],
+  }));
+  const app = open(analyzer, () => noon("2026-12-18"));
+  const study = app.study.start();
+  await talk(app, study.id, [
+    ["me", slip],
+    ["gpt", "Oh, what did you need help with?"],
+  ]);
+  const starred = app.conversation.get(study.id)!.utterances.find((u) => u.text === slip)!;
+  app.conversation.setBookmark(starred.id, true);
+  app.study.saveNote(study.id, "ask to って言っちゃった");
+  app.study.finish(study.id);
+  await app.study.idle();
+  const mistakes = app.learner.recentMistakes({ since: study.date, until: study.date });
+  const usageId = mistakes[0]!.usageId!;
+  const state = app.learner.state(usageId);
+  app.close();
+
+  expect(
+    mistakes.map((o) =>
+      o.sources.map((s) => ["blockId" in s ? "note" : s.bookmarkId ? "star" : "said", s.excerpt]),
+    ),
+  ).toEqual([
+    [
+      ["said", slip],
+      ["star", slip],
+      ["note", "ask to って言っちゃった"],
+    ],
+  ]);
+  expect(state.stumbles).toBe(1);
+});

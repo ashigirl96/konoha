@@ -17,6 +17,8 @@ export const KnowledgeSource = z.union([
     date: z.iso.date(),
     sessionId: z.string(),
     utteranceId: z.string(),
+    // Set when this evidence is the learner's bookmark on the utterance.
+    bookmarkId: z.string().optional(),
     excerpt: z.string(),
   }),
 ]);

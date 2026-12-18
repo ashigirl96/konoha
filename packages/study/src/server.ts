@@ -250,7 +250,7 @@ export class StudyService {
             section: sectionOf(input, sources),
             intent: intent ?? null,
             scene: scene ?? null,
-            sources: cite(sources),
+            sources: withBookmarks(input, cite(sources)),
           })),
         );
         const corrections = findings.filter((f) => f.correction).length;
@@ -328,6 +328,20 @@ function sectionOf(input: AnalysisInput, sources: Source[]) {
   );
   if (said.length === 0) return null;
   return said.some((u) => u.section === "practice") ? "practice" : "chat";
+}
+
+// A bookmark on a cited utterance is one more piece of evidence for the same event.
+function withBookmarks(input: AnalysisInput, sources: KnowledgeSource[]): KnowledgeSource[] {
+  return sources.flatMap((s): KnowledgeSource[] =>
+    "utteranceId" in s
+      ? [
+          s,
+          ...input.bookmarks
+            .filter((b) => b.utteranceId === s.utteranceId)
+            .map((b) => ({ ...s, bookmarkId: b.id })),
+        ]
+      : [s],
+  );
 }
 
 // The analyzer may only cite what it was given; anything else would lead nowhere.
