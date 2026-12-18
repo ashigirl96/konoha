@@ -1,0 +1,32 @@
+{
+  "area": "extraction",
+  "situation": "同じ誤りが会話、星、メモにある",
+  "expected": "根拠を3つ残し、つまずきは1回だけ数える。",
+  "input": {
+    "date": "2026-12-18",
+    "noteBlocks": [
+      { "id": "b1", "text": "ask to って言っちゃった: I asked to my neighbor for help." }
+    ],
+    "utterances": [
+      {
+        "id": "u1",
+        "speaker": "learner",
+        "text": "I asked to my neighbor for help.",
+        "possiblyIncomplete": false
+      },
+      {
+        "id": "u2",
+        "speaker": "partner",
+        "text": "Oh, what did you need help with?",
+        "possiblyIncomplete": false
+      }
+    ],
+    "bookmarks": [{ "utteranceId": "u1" }]
+  },
+  "past": { "knowledge": [], "previousSessions": [] },
+  "checks": [
+    { "corrections": 1 },
+    { "cites": ["u1", "b1"] },
+    { "needs": "星を3つ目の根拠として残す（星の入力が要る）" }
+  ]
+}

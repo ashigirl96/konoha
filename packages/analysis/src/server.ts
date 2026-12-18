@@ -116,6 +116,7 @@ export class ClaudeAnalyzer implements LearningAnalyzer {
       configDir: string;
       claudePath?: string;
       model?: string;
+      onMessage?: (message: SDKMessage) => void;
     },
     private readonly query?: (params: Parameters<typeof sdkQuery>[0]) => AsyncIterable<SDKMessage>,
   ) {}
