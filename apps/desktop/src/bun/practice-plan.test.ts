@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import type { AnalysisInput, AnalysisResult, LearningAnalyzer } from "@kotoha/analysis/contract";
 import type { LiveSessionRequest } from "@kotoha/conversation/server";
+import { copyTextOf } from "@kotoha/study/contract";
+import { templatePracticePlan } from "@kotoha/study/server";
 
 import { bootstrap } from "./bootstrap";
 
@@ -247,5 +249,103 @@ test("asked to see again comes first, then repeated stumbles, then the learner's
   const last = o.app.study.excludeFromPracticePlan(usageIdOf(o.app, "repeated"));
   // "said" was said at the last review, and "stale" stumbled more than 14 days ago.
   expect(last.themes.map((t) => t.pattern)).toEqual(["mine", "said"]);
+  o.app.close();
+});
+
+const ask = "ask someone for something";
+const twoDays = async (o: ReturnType<typeof open>) => {
+  await study(o, "2026-12-10", [{ word: ask, outcome: "noEnglish" }]);
+  await study(o, "2026-12-17", [{ word: ask, outcome: "mistaken", scene: "荷物を運べなかった" }]);
+};
+
+test("a plan the learner edited is kept, and a newer plan shows beside it until they switch", async () => {
+  const o = open();
+  await twoDays(o);
+  const generated = o.app.study.getPracticePlan().current;
+
+  const edited = o.app.study.editPracticePlan({
+    chat: "Let's chat.",
+    practice: "Ask me to ask for help.",
+  });
+  await study(o, "2026-12-18", [{ word: "might", outcome: "mistaken" }]);
+
+  const state = o.app.study.getPracticePlan();
+  expect(state.current).toMatchObject({
+    id: edited.id,
+    edited: true,
+    chat: "Let's chat.",
+    practice: "Ask me to ask for help.",
+    themes: generated.themes,
+  });
+  expect(state.proposal?.themes.map((t) => t.pattern)).toEqual([ask, "might"]);
+  expect(copyTextOf(state.current)).toBe("Let's chat.\n\nAsk me to ask for help.");
+
+  o.app.study.discardPracticePlanEdit();
+  expect(o.app.study.getPracticePlan()).toMatchObject({
+    current: { id: state.proposal!.id, edited: false },
+    proposal: null,
+  });
+  o.app.close();
+});
+
+test("the copied body holds both the chat and the practice instructions", async () => {
+  const o = open();
+  await twoDays(o);
+
+  const { current } = o.app.study.getPracticePlan();
+
+  expect(copyTextOf(current)).toBe(`${current.chat}\n\n${current.practice}`);
+  expect(current.chat).toContain("先に伝えないで");
+  expect(current.practice).toContain("一問ずつ");
+  expect(current.practice).toContain("短いヒントを一度だけ");
+  expect(current.practice).toContain("答えを求められたら、すぐにお手本");
+  o.app.close();
+});
+
+test("a plan that fails to generate keeps the analysis and the last plan, and can be made again alone", async () => {
+  let broken = false;
+  const o = open({
+    writePracticePlan: (themes) => {
+      if (broken) throw new Error("plan writer is down");
+      return templatePracticePlan(themes);
+    },
+  });
+  await twoDays(o);
+  const before = o.app.study.getPracticePlan().current;
+  broken = true;
+
+  await study(o, "2026-12-18", [{ word: "might", outcome: "mistaken" }]);
+
+  expect(o.app.study.getHistory()[0]!.analysisRun?.status).toBe("succeeded");
+  expect(o.app.study.getPracticePlan()).toMatchObject({
+    current: before,
+    error: "plan writer is down",
+  });
+  broken = false;
+  const again = o.app.study.generatePracticePlan();
+  expect(again.themes.map((t) => t.pattern)).toEqual([ask, "might"]);
+  expect(o.app.study.getPracticePlan()).toMatchObject({ current: { id: again.id }, error: null });
+  o.app.close();
+});
+
+test("GPT-Live hears nothing of the targets until 練習に移る, which hands over the plan's practice", async () => {
+  const o = open();
+  await twoDays(o);
+  const { current } = o.app.study.getPracticePlan();
+  o.at("2026-12-18");
+  const next = o.app.study.start();
+  await o.app.conversation.connect(next.id, "offer");
+
+  expect(o.sessions.at(-1)!.instructions).not.toContain(ask);
+
+  expect(o.app.study.startPractice(next.id)).toBe(current.practice);
+  expect(o.app.study.getHistory()[0]).toMatchObject({ id: next.id, practicePlanId: current.id });
+  o.app.close();
+});
+
+test("with nothing to practice yet, 練習に移る has nothing to send", () => {
+  const o = open();
+  const first = o.app.study.start();
+  expect(o.app.study.startPractice(first.id)).toBeNull();
   o.app.close();
 });
