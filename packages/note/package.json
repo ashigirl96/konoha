@@ -3,7 +3,12 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./contract": "./src/contract.ts",
     "./server": "./src/server.ts",
     "./schema": "./src/schema.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4",
+    "zod": "^4.6.7"
   }
 }
