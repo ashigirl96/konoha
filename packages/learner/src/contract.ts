@@ -6,6 +6,13 @@ export type Outcome = "used" | "mistaken" | "noEnglish" | "understood" | "altern
 // meaning or scene given in Japanese, or a model answer said just before (repetition).
 export type Support = "none" | "guided" | "hint" | "cue" | "repetition";
 export type Proficiency = "understand" | "reproduce" | "guided" | "spontaneous";
+// A candidate waits for a free practice slot; a usage with no stumble yet has no status.
+export type UsageStatus = "practicing" | "candidate" | "mastered";
+
+// What the learner said of their own answer in review; it never counts as use.
+export type SelfAssessment = "said" | "again";
+
+export const practiceLimit = 10;
 
 export type LearningObservation = {
   id: string;
@@ -38,6 +45,12 @@ export type LearnerState = {
   // Chat and practice are counted apart so drilling never changes how often chat uses it.
   chat: { occasions: number; used: number };
   practiceUses: number;
+  // Days it came up in notes or conversations, whatever happened.
+  days: number;
+  status: UsageStatus | null;
+  // The learner chose the status, so recomputing from history leaves it alone.
+  byLearner: boolean;
+  selfAssessment: SelfAssessment | null;
 };
 
 const stages: Proficiency[] = ["understand", "reproduce", "guided", "spontaneous"];
@@ -50,7 +63,9 @@ export function proficiencyOf(o: Omit<LearningObservation, "id">): Proficiency |
   return "guided";
 }
 
-export function stateOf(history: LearningObservation[]): LearnerState {
+export function stateOf(
+  history: LearningObservation[],
+): Omit<LearnerState, "status" | "byLearner" | "selfAssessment"> {
   const levels = history.map(proficiencyOf);
   const spontaneous = history.filter((_, i) => levels[i] === "spontaneous");
   const inChat = history.filter(
@@ -60,10 +75,22 @@ export function stateOf(history: LearningObservation[]): LearnerState {
     proficiency: stages.findLast((s) => levels.includes(s)) ?? null,
     spontaneousUses: spontaneous.length,
     lastSpontaneousOn: spontaneous.at(-1)?.date ?? null,
-    stumbles: history.filter((o) => o.outcome === "mistaken" || o.outcome === "noEnglish").length,
+    stumbles: history.filter(isStumble).length,
     chat: { occasions: inChat.length, used: inChat.filter((o) => o.outcome === "used").length },
     practiceUses: history.filter((o) => o.section === "practice" && o.outcome === "used").length,
+    days: new Set(history.map((o) => o.date)).size,
   };
+}
+
+const isStumble = (o: LearningObservation) => o.outcome === "mistaken" || o.outcome === "noEnglish";
+
+// Used unprompted on two different days in different scenes since the last stumble; a stumble
+// starts the count over but leaves the earlier successes in the history.
+export function isMastered(history: LearningObservation[]): boolean {
+  const uses = history
+    .slice(history.findLastIndex(isStumble) + 1)
+    .filter((o) => proficiencyOf(o) === "spontaneous");
+  return uses.some((a) => uses.some((b) => a.date !== b.date && a.scene !== b.scene));
 }
 
 export function labelOf(o: LearningObservation): string {

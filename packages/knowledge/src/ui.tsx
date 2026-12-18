@@ -17,10 +17,12 @@ export function Library({
   api,
   onOpenSource,
   onOpenUsage,
+  onReview,
 }: {
   api: LibraryApi;
   onOpenSource(source: KnowledgeSource): void;
   onOpenUsage(usage: Usage): void;
+  onReview(item: KnowledgeItem): void;
 }) {
   const [kind, setKind] = useState<KnowledgeKind>("word");
   const [query, setQuery] = useState("");
@@ -66,7 +68,16 @@ export function Library({
       <ul className="space-y-4">
         {items?.map((item) => (
           <li key={item.id} className="rounded-lg border border-gray-200 p-3">
-            <p className="font-semibold">{item.headword}</p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-semibold">{item.headword}</p>
+              <button
+                type="button"
+                onClick={() => onReview(item)}
+                className="shrink-0 rounded-lg border border-indigo-300 px-2 text-xs text-indigo-700 hover:bg-indigo-50"
+              >
+                復習する
+              </button>
+            </div>
             <p className="text-sm text-gray-700">{item.meaning}</p>
             {item.examples.map((ex) => (
               <p key={ex} className="text-sm text-gray-600 italic">

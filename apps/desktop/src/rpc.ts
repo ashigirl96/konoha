@@ -3,8 +3,13 @@ import type {
   ConversationView,
   RecordedEvent,
 } from "@kotoha/conversation/contract";
-import type { KnowledgeItem, KnowledgeKind } from "@kotoha/knowledge/contract";
-import type { LabeledObservation, LearnerState } from "@kotoha/learner/contract";
+import type { KnowledgeItem, KnowledgeKind, Usage } from "@kotoha/knowledge/contract";
+import type {
+  LabeledObservation,
+  LearnerState,
+  SelfAssessment,
+  UsageStatus,
+} from "@kotoha/learner/contract";
 import type { DailyNote } from "@kotoha/note/contract";
 import type { AnalysisRun, StudyHistoryEntry, StudySession } from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
@@ -20,6 +25,7 @@ export type AppRPC = {
       "study.saveNote": { params: { sessionId: string; text: string }; response: DailyNote };
       "study.finish": { params: { sessionId: string }; response: AnalysisRun | null };
       "study.retry": { params: { runId: string }; response: AnalysisRun };
+      "study.review": { params: { itemId: string; rating: SelfAssessment }; response: void };
       "library.search": {
         params: { kind: KnowledgeKind; query: string };
         response: KnowledgeItem[];
@@ -27,6 +33,14 @@ export type AppRPC = {
       "learner.usageHistory": {
         params: { usageId: string };
         response: { state: LearnerState; observations: LabeledObservation[] };
+      };
+      "learner.board": {
+        params: undefined;
+        response: { usage: Usage; state: LearnerState }[];
+      };
+      "learner.setStatus": {
+        params: { usageId: string; status: UsageStatus | null };
+        response: void;
       };
       "note.get": { params: { date: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
@@ -70,11 +84,23 @@ export function requestHandlers({
       study.saveNote(sessionId, text),
     "study.finish": ({ sessionId }: { sessionId: string }) => study.finish(sessionId),
     "study.retry": ({ runId }: { runId: string }) => study.retry(runId),
+    "study.review": ({ itemId, rating }: { itemId: string; rating: SelfAssessment }) =>
+      study.review(itemId, rating),
     "library.search": (params: { kind: KnowledgeKind; query: string }) => knowledge.search(params),
     "learner.usageHistory": ({ usageId }: { usageId: string }) => ({
       state: learner.state(usageId),
       observations: learner.history(usageId),
     }),
+    "learner.board": () => {
+      const board = learner.board();
+      const usages = new Map(knowledge.usages(board.map((s) => s.usageId)).map((u) => [u.id, u]));
+      return board.flatMap(({ usageId, ...state }) => {
+        const usage = usages.get(usageId);
+        return usage ? [{ usage, state }] : [];
+      });
+    },
+    "learner.setStatus": ({ usageId, status }: { usageId: string; status: UsageStatus | null }) =>
+      learner.setStatus(usageId, status),
     "note.get": ({ date }: { date: string }) => note.get(date),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),
