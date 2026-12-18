@@ -14,6 +14,15 @@ export type SelfAssessment = "said" | "again";
 
 export const practiceLimit = 10;
 
+// What a merge moved off a usage, so undoing it can give exactly that back.
+export type UsageMove = {
+  observationIds: string[];
+  // Each review that named the usage, with the usages it named before.
+  reviews: { id: string; usageIds: string[] }[];
+  // The status the learner had chosen for it.
+  status: UsageStatus | null;
+};
+
 // A practicing usage chosen for the next conversation, with why and the days that showed it.
 export type PlanCandidate = {
   usageId: string;

@@ -11,6 +11,7 @@ import {
   type NewObservation,
   type PlanCandidate,
   type SelfAssessment,
+  type UsageMove,
   type UsageStatus,
   isMastered,
   isStumble,
@@ -34,11 +35,13 @@ export class LearnerService {
 
   // Runs inside the caller's transaction so observations land together with the rest of the analysis.
   // The places analyzed are judged anew: an earlier observation of the same usage and outcome at one
-  // of them is updated in place (staying retracted if it was), and the rest lose those places.
+  // of them is updated in place (staying retracted if it was), and the rest lose those places. One the
+  // learner moved to a usage pulled apart from the one found keeps the learner's usage.
   record(
     tx: BunSQLiteDatabase,
     found: NewObservation[],
     analyzed: ReadonlySet<string>,
+    apart: (a: string, b: string) => boolean = () => false,
   ): { hintRetries: number; noEnglish: number } {
     const earlier = tx
       .select()
@@ -49,7 +52,8 @@ export class LearnerService {
       const places = new Set(sources.map(placeOf));
       const i = earlier.findIndex(
         (o) =>
-          o.usageId === usageId &&
+          (o.usageId === usageId ||
+            (o.usageId !== null && usageId !== null && apart(o.usageId, usageId))) &&
           o.outcome === outcome &&
           o.sources.some((s) => places.has(placeOf(s))),
       );
@@ -62,6 +66,7 @@ export class LearnerService {
       const before = matched[i];
       return {
         ...o,
+        usageId: before ? before.usageId : o.usageId,
         id: ids[i]!,
         retryOfId: retryOf === undefined ? null : ids[retryOf]!,
         // Evidence from places not analyzed this time stays.
@@ -202,6 +207,100 @@ export class LearnerService {
         tx.insert(usageStatuses).values({ usageId, status, byLearner: true }).run();
       this.refill(tx);
     });
+  }
+
+  // Runs inside the caller's transaction: hands all of `from`'s history and reviews to `into`.
+  mergeUsage(tx: BunSQLiteDatabase, from: string, into: string): UsageMove {
+    const observationIds = tx
+      .select({ id: learningObservations.id })
+      .from(learningObservations)
+      .where(eq(learningObservations.usageId, from))
+      .all()
+      .map((o) => o.id);
+    this.moveObservations(tx, observationIds, into);
+    const reviews = tx
+      .select({ id: selfAssessments.id, usageIds: selfAssessments.usageIds })
+      .from(selfAssessments)
+      .all()
+      .filter((a) => a.usageIds.includes(from));
+    for (const { id, usageIds } of reviews)
+      this.setReviewUsages(tx, id, [...new Set(usageIds.map((u) => (u === from ? into : u)))]);
+    const row = tx.select().from(usageStatuses).where(eq(usageStatuses.usageId, from)).get();
+    tx.delete(usageStatuses).where(eq(usageStatuses.usageId, from)).run();
+    this.refill(tx);
+    return { observationIds, reviews, status: row?.byLearner ? row.status : null };
+  }
+
+  // Runs inside the caller's transaction: gives back what mergeUsage moved and `into` still holds.
+  unmergeUsage(tx: BunSQLiteDatabase, from: string, into: string, move: UsageMove): void {
+    tx.update(learningObservations)
+      .set({ usageId: from })
+      .where(
+        and(
+          inArray(learningObservations.id, move.observationIds),
+          eq(learningObservations.usageId, into),
+        ),
+      )
+      .run();
+    for (const { id, usageIds } of move.reviews) this.setReviewUsages(tx, id, usageIds);
+    if (move.status)
+      tx.insert(usageStatuses)
+        .values({ usageId: from, status: move.status, byLearner: true })
+        .onConflictDoNothing()
+        .run();
+    this.refill(tx);
+  }
+
+  // Runs inside the caller's transaction: moves the chosen history to `into` and holds what is tied to
+  // both, so nothing is counted for both. A review follows the item it was made on.
+  splitUsage(
+    tx: BunSQLiteDatabase,
+    from: string,
+    into: string,
+    {
+      observationIds,
+      tiedToBoth,
+      usageOfReview,
+    }: {
+      observationIds: string[];
+      tiedToBoth: (o: LearningObservation) => boolean;
+      // `from`, `into`, or null when the item is no longer there to tell.
+      usageOfReview: (itemId: string) => string | null;
+    },
+  ): { heldObservations: number; heldReviews: number } {
+    const history = this.live(eq(learningObservations.usageId, from), tx).all();
+    const chosen = new Set(observationIds);
+    this.moveObservations(
+      tx,
+      history.filter((o) => chosen.has(o.id)).map((o) => o.id),
+      into,
+    );
+    const held = history.filter((o) => !chosen.has(o.id) && tiedToBoth(o)).map((o) => o.id);
+    this.moveObservations(tx, held, null);
+    let heldReviews = 0;
+    for (const { id, itemId, usageIds } of tx.select().from(selfAssessments).all()) {
+      const usage = usageIds.includes(from) ? usageOfReview(itemId) : from;
+      if (usage === from) continue;
+      if (usage === null) heldReviews++;
+      this.setReviewUsages(
+        tx,
+        id,
+        usageIds.flatMap((u) => (u !== from ? [u] : usage === null ? [] : [usage])),
+      );
+    }
+    this.refill(tx);
+    return { heldObservations: held.length, heldReviews };
+  }
+
+  private moveObservations(tx: BunSQLiteDatabase, ids: string[], usageId: string | null) {
+    tx.update(learningObservations)
+      .set({ usageId })
+      .where(inArray(learningObservations.id, ids))
+      .run();
+  }
+
+  private setReviewUsages(tx: BunSQLiteDatabase, id: string, usageIds: string[]) {
+    tx.update(selfAssessments).set({ usageIds }).where(eq(selfAssessments.id, id)).run();
   }
 
   // At most two practicing usages worth drilling next, most pressing first.

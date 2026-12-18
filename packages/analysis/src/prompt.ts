@@ -1,5 +1,5 @@
 // Bump on every change to the prompt so eval results can be compared across versions.
-export const ANALYSIS_PROMPT_VERSION = "2026-12-18.5";
+export const ANALYSIS_PROMPT_VERSION = "2026-12-18.6";
 
 export const ANALYSIS_PROMPT = `You organize what a Japanese learner of English studied today in Kotoha.
 
@@ -70,7 +70,9 @@ Past learning: before filing a candidate, call searchKnowledge with its English 
 meaning of each match with getKnowledge. If the same expression in the same sense exists, set
 existingItemId to that item's id; a different sense is a new item (kind of = ちょっと vs what kind of … =
 どんな種類の). Matches carry their usages: if the same usage exists, set existingUsageId on yours, and
-getLearningHistory(usageId) shows how it went before. An empty list means no match. If a lookup returns
+getLearningHistory(usageId) shows how it went before. If lookup shows two existing usages that are really
+the same usage, keep one as existingUsageId and list the others in mergeUsageIds; only merge the same
+pattern in the same sense, never usages that differ in pattern or practice point. An empty list means no match. If a lookup returns
 an error, it is unknown whether the candidate matches: put it in held with reason "lookup_failed" instead of knowledge.
 getPreviousSessions, getLearningHistory and getRecentMistakes give earlier days for context; never
 register something from an earlier day as today's.

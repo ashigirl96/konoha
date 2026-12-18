@@ -43,6 +43,13 @@
       "when": 1797603139763,
       "tag": "0005_practice_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797603538863,
+      "tag": "0006_usage_merges",
+      "breakpoints": true
     }
   ]
 }

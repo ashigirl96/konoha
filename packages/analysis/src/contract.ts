@@ -62,6 +62,8 @@ export const UsageFinding = z.object({
   key: z.string().min(1),
   // Set when lookup showed this usage already exists.
   existingUsageId: z.string().optional(),
+  // Other existing usages lookup showed are this same one; they are merged into existingUsageId.
+  mergeUsageIds: z.array(z.string()).optional(),
   pattern: z.string().min(1),
   meaning: z.string().min(1),
 });

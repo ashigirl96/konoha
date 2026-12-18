@@ -27,8 +27,11 @@ import type {
   PracticePlan,
   PracticePlanState,
   PracticePlanText,
+  SplitOutcome,
   StudyHistoryEntry,
   StudySession,
+  UsageParts,
+  UsageSplit,
 } from "@kotoha/study/contract";
 import type { RPCSchema } from "electrobun/rpc";
 
@@ -91,6 +94,12 @@ export type AppRPC = {
       "learner.setStatus": {
         params: { usageId: string; status: UsageStatus | null };
         response: void;
+      };
+      "study.usageParts": { params: { usageId: string }; response: UsageParts };
+      "study.unmergeUsage": { params: { mergeId: string }; response: void };
+      "study.splitUsage": {
+        params: { usageId: string; split: UsageSplit };
+        response: SplitOutcome;
       };
       "note.get": { params: { date: string }; response: DailyNote };
       "conversation.hasApiKey": { params: undefined; response: boolean };
@@ -176,6 +185,10 @@ export function requestHandlers({
     },
     "learner.setStatus": ({ usageId, status }: { usageId: string; status: UsageStatus | null }) =>
       learner.setStatus(usageId, status),
+    "study.usageParts": ({ usageId }: { usageId: string }) => study.usageParts(usageId),
+    "study.unmergeUsage": ({ mergeId }: { mergeId: string }) => study.unmergeUsage(mergeId),
+    "study.splitUsage": ({ usageId, split }: { usageId: string; split: unknown }) =>
+      study.splitUsage(usageId, split),
     "note.get": ({ date }: { date: string }) => note.get(date),
     "conversation.hasApiKey": () => conversation.hasApiKey(),
     "conversation.setApiKey": ({ key }: { key: string }) => conversation.setApiKey(key),

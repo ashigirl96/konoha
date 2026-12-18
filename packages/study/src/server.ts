@@ -41,10 +41,21 @@ import {
   type PracticePlanState,
   PracticePlanText,
   type PracticeTheme,
+  type SplitOutcome,
   type StudyHistoryEntry,
   type StudySession,
+  type UsageParts,
+  UsageSplit,
 } from "./contract";
-import { analysisRuns, externalSends, heldFragments, practicePlans, studySessions } from "./schema";
+import {
+  analysisRuns,
+  externalSends,
+  heldFragments,
+  practicePlans,
+  studySessions,
+  usageMerges,
+  usageSplits,
+} from "./schema";
 
 export const migrationsFolder = fileURLToPath(new URL("../migrations/study", import.meta.url));
 
@@ -280,6 +291,103 @@ export class StudyService {
       this.learner.retractMistakes(tx, usageIds, new Set(sources.map(sourceId)));
     });
     this.refreshPlan();
+  }
+
+  usageParts(usageId: string): UsageParts {
+    const merges = this.db
+      .select()
+      .from(usageMerges)
+      .where(eq(usageMerges.intoUsageId, usageId))
+      .orderBy(sql`rowid`)
+      .all();
+    const usages = new Map(
+      this.knowledge.usages(merges.map((m) => m.fromUsageId)).map((u) => [u.id, u]),
+    );
+    return {
+      items: this.knowledge.linkedTo(usageId),
+      observations: this.learner.history(usageId),
+      merges: merges.map((m) => ({ id: m.id, usage: usages.get(m.fromUsageId)! })),
+    };
+  }
+
+  // Gives the merged usage back what it had, and keeps analysis from merging the two again.
+  unmergeUsage(mergeId: string): void {
+    this.db.transaction((tx) => {
+      const merge = tx.select().from(usageMerges).where(eq(usageMerges.id, mergeId)).get();
+      if (!merge) throw new Error(`Unknown usage merge: ${mergeId}`);
+      const { fromUsageId: from, intoUsageId: into } = merge;
+      this.knowledge.unmoveItems(tx, from, into, merge.items);
+      this.learner.unmergeUsage(tx, from, into, merge.history);
+      tx.delete(usageMerges).where(eq(usageMerges.id, mergeId)).run();
+      tx.insert(usageSplits)
+        .values({ fromUsageId: into, intoUsageId: from })
+        .onConflictDoNothing()
+        .run();
+    });
+  }
+
+  // Moves the chosen items and history to a new usage; history tied to both is held rather than
+  // counted twice, and analysis never merges the two again.
+  splitUsage(from: string, input: unknown): SplitOutcome {
+    const { pattern, meaning, itemIds, observationIds } = UsageSplit.parse(input);
+    if (this.knowledge.usages([from]).length === 0) throw new Error(`Unknown Usage: ${from}`);
+    return this.db.transaction((tx) => {
+      const [into] = this.knowledge.recordUsages(tx, [{ pattern, meaning }]) as [string];
+      const moved = this.knowledge.moveItems(tx, from, into, itemIds).itemIds;
+      const movedPlaces = new Set(
+        this.knowledge
+          .linkedTo(into)
+          .flatMap((i) => i.sources)
+          .map(sourceId),
+      );
+      const stayed = new Set(this.knowledge.linkedTo(from).map((i) => i.id));
+      const held = this.learner.splitUsage(tx, from, into, {
+        observationIds,
+        tiedToBoth: (o) => o.sources.some((s) => movedPlaces.has(sourceId(s))),
+        usageOfReview: (itemId) =>
+          moved.includes(itemId) ? into : stayed.has(itemId) ? from : null,
+      });
+      tx.insert(usageSplits).values({ fromUsageId: from, intoUsageId: into }).run();
+      return { usage: { id: into, pattern, meaning }, ...held };
+    });
+  }
+
+  // Runs inside the caller's transaction; usages the learner pulled apart are left as they are.
+  private mergeUsages(
+    tx: BunSQLiteDatabase,
+    found: { existingUsageId?: string; mergeUsageIds?: string[] }[],
+  ): Map<string, string> {
+    const apart = this.apart(tx);
+    const merged = new Map<string, string>();
+    for (const { existingUsageId: into, mergeUsageIds = [] } of found)
+      for (const from of mergeUsageIds) {
+        if (!into || from === into || merged.has(from) || apart(from, into)) continue;
+        if (this.knowledge.usages([from, into]).length < 2)
+          throw new Error(`Analysis merged a usage that does not exist: ${from} into ${into}`);
+        tx.insert(usageMerges)
+          .values({
+            id: crypto.randomUUID(),
+            fromUsageId: from,
+            intoUsageId: into,
+            items: this.knowledge.moveItems(tx, from, into),
+            history: this.learner.mergeUsage(tx, from, into),
+            mergedAt: this.now().toISOString(),
+          })
+          .run();
+        merged.set(from, into);
+      }
+    return merged;
+  }
+
+  private apart(tx: BunSQLiteDatabase): (a: string, b: string) => boolean {
+    const pairs = new Set(
+      tx
+        .select()
+        .from(usageSplits)
+        .all()
+        .flatMap((p) => [`${p.fromUsageId} ${p.intoUsageId}`, `${p.intoUsageId} ${p.fromUsageId}`]),
+    );
+    return (a, b) => pairs.has(`${a} ${b}`);
   }
 
   // What delete would remove, worked out by deleting inside a transaction that is rolled back.
@@ -578,7 +686,15 @@ export class StudyService {
           sources
             .map((s) => toKnowledgeSource(sessionId, input, s))
             .filter((s) => kept.has("blockId" in s ? s.blockId : s.utteranceId));
-        const usageIds = this.knowledge.recordUsages(tx, result.usages);
+        const merged = this.mergeUsages(tx, result.usages);
+        const usageIds = this.knowledge.recordUsages(
+          tx,
+          result.usages.map((u) => ({
+            ...u,
+            existingUsageId:
+              u.existingUsageId && (merged.get(u.existingUsageId) ?? u.existingUsageId),
+          })),
+        );
         const usageOf = (key: string) => {
           const i = result.usages.findIndex((u) => u.key === key);
           if (i < 0) throw new Error(`Analysis referred to a usage it did not define: ${key}`);
@@ -591,7 +707,8 @@ export class StudyService {
             sources: cite(finding.sources),
           }))
           .filter((f) => f.sources.length > 0);
-        const { created, reappeared } = this.knowledge.record(tx, filed);
+        const apart = this.apart(tx);
+        const { created, reappeared } = this.knowledge.record(tx, filed, apart);
         const { hintRetries, noEnglish } = this.learner.record(
           tx,
           observations.map(({ usageKey, intent, scene, sources, ...o }) => {
@@ -610,6 +727,7 @@ export class StudyService {
             };
           }),
           new Set([...input.noteBlocks, ...input.utterances].map((b) => b.id)),
+          apart,
         );
         if (reanalyzes.length > 0)
           tx.update(heldFragments)

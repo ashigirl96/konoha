@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import { type AnyColumn, and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { type AnyColumn, and, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 
 import {
@@ -9,6 +9,7 @@ import {
   type KnowledgeItem,
   type KnowledgeKind,
   type Correction,
+  type ItemMove,
   type KnowledgeSource,
   type NewKnowledge,
   type Usage,
@@ -121,6 +122,58 @@ export class KnowledgeService {
     });
   }
 
+  // The items that practice the usage, newest first.
+  linkedTo(usageId: string): KnowledgeItem[] {
+    return this.withUsages(
+      this.db
+        .select(getTableColumns(knowledgeItems))
+        .from(knowledgeItems)
+        .innerJoin(knowledgeItemUsages, eq(knowledgeItemUsages.itemId, knowledgeItems.id))
+        .where(eq(knowledgeItemUsages.usageId, usageId))
+        .orderBy(desc(sql`${knowledgeItems}.rowid`))
+        .all(),
+    );
+  }
+
+  // Runs inside the caller's transaction: moves the links of the given items (all of `from`'s when
+  // none are given) over to `into`.
+  moveItems(tx: BunSQLiteDatabase, from: string, into: string, itemIds?: string[]): ItemMove {
+    const linkedTo = (usageId: string, among?: string[]) =>
+      tx
+        .select({ itemId: knowledgeItemUsages.itemId })
+        .from(knowledgeItemUsages)
+        .where(
+          and(
+            eq(knowledgeItemUsages.usageId, usageId),
+            among && inArray(knowledgeItemUsages.itemId, among),
+          ),
+        )
+        .all()
+        .map((l) => l.itemId);
+    const moved = linkedTo(from, itemIds);
+    if (moved.length === 0) return { itemIds: [], hadInto: [] };
+    const hadInto = linkedTo(into, moved);
+    tx.delete(knowledgeItemUsages)
+      .where(and(eq(knowledgeItemUsages.usageId, from), inArray(knowledgeItemUsages.itemId, moved)))
+      .run();
+    tx.insert(knowledgeItemUsages)
+      .values(moved.map((itemId) => ({ itemId, usageId: into })))
+      .onConflictDoNothing()
+      .run();
+    return { itemIds: moved, hadInto };
+  }
+
+  // Runs inside the caller's transaction: moves back the items still linked to `into`.
+  unmoveItems(tx: BunSQLiteDatabase, from: string, into: string, { itemIds, hadInto }: ItemMove) {
+    const back = this.moveItems(tx, into, from, itemIds).itemIds;
+    const keep = back.filter((id) => hadInto.includes(id));
+    if (keep.length > 0)
+      tx.insert(knowledgeItemUsages)
+        .values(keep.map((itemId) => ({ itemId, usageId: into })))
+        .onConflictDoNothing()
+        .run();
+  }
+
   private withUsages(rows: (typeof knowledgeItems.$inferSelect)[]): KnowledgeItem[] {
     const links = this.db
       .select({ itemId: knowledgeItemUsages.itemId, usage: usages })
@@ -196,7 +249,12 @@ export class KnowledgeService {
   }
 
   // Runs inside the caller's transaction so knowledge lands together with the rest of the analysis.
-  record(tx: BunSQLiteDatabase, findings: NewKnowledge[]): { created: number; reappeared: number } {
+  // An item is never linked to a usage the learner pulled apart from one it is linked to.
+  record(
+    tx: BunSQLiteDatabase,
+    findings: NewKnowledge[],
+    apart: (a: string, b: string) => boolean = () => false,
+  ): { created: number; reappeared: number } {
     let created = 0;
     let reappeared = 0;
     const deleted = tx.select().from(deletedKnowledgeItems).all();
@@ -209,13 +267,19 @@ export class KnowledgeService {
       const finding = { ...found, sources: found.sources.filter((s) => !usedUp.has(idOf(s))) };
       if (finding.sources.length === 0) continue;
       const corrections = correction ? [correction] : [];
-      const link = (itemId: string) =>
-        usageIds.length > 0 &&
-        tx
-          .insert(knowledgeItemUsages)
-          .values(usageIds.map((usageId) => ({ itemId, usageId })))
-          .onConflictDoNothing()
-          .run();
+      const link = (itemId: string) => {
+        const linked = tx
+          .select({ usageId: knowledgeItemUsages.usageId })
+          .from(knowledgeItemUsages)
+          .where(eq(knowledgeItemUsages.itemId, itemId))
+          .all();
+        const wanted = usageIds.filter((u) => !linked.some((l) => apart(u, l.usageId)));
+        if (wanted.length > 0)
+          tx.insert(knowledgeItemUsages)
+            .values(wanted.map((usageId) => ({ itemId, usageId })))
+            .onConflictDoNothing()
+            .run();
+      };
       if (existingItemId === undefined) {
         const id = crypto.randomUUID();
         tx.insert(knowledgeItems)

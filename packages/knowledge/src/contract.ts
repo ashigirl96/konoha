@@ -28,6 +28,9 @@ export type KnowledgeSource = z.infer<typeof KnowledgeSource>;
 export const Usage = z.object({ id: z.string(), pattern: z.string(), meaning: z.string() });
 export type Usage = z.infer<typeof Usage>;
 
+// The items whose link moved from one usage to another, and which of them had the other already.
+export type ItemMove = { itemIds: string[]; hadInto: string[] };
+
 export const EditableField = z.enum(["kind", "meaning", "corrections"]);
 export type EditableField = z.infer<typeof EditableField>;
 
