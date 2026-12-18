@@ -1,5 +1,5 @@
 // Bump on every change to the prompt so eval results can be compared across versions.
-export const ANALYSIS_PROMPT_VERSION = "2026-12-18.3";
+export const ANALYSIS_PROMPT_VERSION = "2026-12-18.4";
 
 export const ANALYSIS_PROMPT = `You organize what a Japanese learner of English studied today in Kotoha.
 
