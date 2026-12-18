@@ -9,6 +9,15 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
+import {
+  AnalysisResult,
+  type AnalysisInput,
+  type KnowledgeFinding,
+  type LearningAnalyzer,
+  type LearningLookup,
+} from "./contract";
+import { ANALYSIS_PROMPT } from "./prompt";
+
 export type AgentFailure = "missing_api_key" | SDKAssistantMessageError | SDKResultError["subtype"];
 
 export class AgentError extends Error {
@@ -22,6 +31,8 @@ export class AgentError extends Error {
 
 export type AgentRequest<T> = {
   prompt: string;
+  systemPrompt?: string;
+  model?: string;
   output: z.ZodType<T>;
   // oxlint-disable-next-line typescript/no-explicit-any -- the SDK's own tool list type
   tools: SdkMcpToolDefinition<any>[];
@@ -32,7 +43,17 @@ export type AgentRequest<T> = {
 };
 
 export async function runAgent<T>(
-  { prompt, output, tools, apiKey, configDir, claudePath, onMessage }: AgentRequest<T>,
+  {
+    prompt,
+    systemPrompt,
+    model,
+    output,
+    tools,
+    apiKey,
+    configDir,
+    claudePath,
+    onMessage,
+  }: AgentRequest<T>,
   query: (params: Parameters<typeof sdkQuery>[0]) => AsyncIterable<SDKMessage> = sdkQuery,
 ): Promise<T> {
   // Without a key the CLI could fall back to another login, which third-party apps may not use.
@@ -40,9 +61,11 @@ export async function runAgent<T>(
   const messages = query({
     prompt,
     options: {
+      systemPrompt,
+      model,
       tools: [],
       mcpServers: { kotoha: createSdkMcpServer({ name: "kotoha", alwaysLoad: true, tools }) },
-      allowedTools: ["mcp__kotoha__*"],
+      allowedTools: tools.map((t) => `mcp__kotoha__${t.name}`),
       permissionMode: "dontAsk",
       settingSources: [],
       persistSession: false,
@@ -82,4 +105,119 @@ export function probeAgent(
       if (m.type === "system" && m.subtype === "init") log("[agent-probe] tools", m.tools);
     },
   });
+}
+
+export const anthropicApiKey = { service: "dev.kotoha.app", name: "anthropic-api-key" };
+
+export class ClaudeAnalyzer implements LearningAnalyzer {
+  constructor(
+    private readonly setup: {
+      secrets: Pick<typeof Bun.secrets, "get">;
+      configDir: string;
+      claudePath?: string;
+      model?: string;
+    },
+    private readonly query?: (params: Parameters<typeof sdkQuery>[0]) => AsyncIterable<SDKMessage>,
+  ) {}
+
+  async analyze(input: AnalysisInput, lookup: LearningLookup): Promise<AnalysisResult> {
+    const { secrets, ...setup } = this.setup;
+    let lookupFailed = false;
+    const result = await runAgent(
+      {
+        ...setup,
+        apiKey: await secrets.get(anthropicApiKey),
+        systemPrompt: ANALYSIS_PROMPT,
+        prompt: JSON.stringify(input),
+        output: AnalysisResult,
+        tools: lookupTools(lookup, () => (lookupFailed = true)),
+      },
+      this.query,
+    );
+    if (!lookupFailed) return result;
+    // Without a working lookup the Host can't rule out that a "new" item already exists.
+    const isNew = (f: KnowledgeFinding) => f.existingItemId === undefined;
+    return {
+      knowledge: result.knowledge.filter((f) => !isNew(f)),
+      held: [
+        ...(result.held ?? []),
+        ...result.knowledge
+          .filter(isNew)
+          .map((f) => ({ excerpt: f.headword, reason: "lookup_failed", sources: f.sources })),
+      ],
+    };
+  }
+}
+
+const readOnly = { annotations: { readOnlyHint: true } };
+// Keeps each lookup's answer small enough that past learning never crowds out today's input.
+const limit = { candidates: 10, history: 20, sessions: 10 };
+
+function lookupTools(lookup: LearningLookup, onFailure: () => void) {
+  const answer = (read: () => unknown) => {
+    try {
+      return { content: [{ type: "text" as const, text: JSON.stringify(read()) }] };
+    } catch {
+      onFailure();
+      return {
+        isError: true,
+        content: [
+          {
+            type: "text" as const,
+            text: "Lookup failed, so it is unknown whether past learning matches. Put the candidate in held with reason lookup_failed.",
+          },
+        ],
+      };
+    }
+  };
+  return [
+    tool(
+      "searchKnowledge",
+      "Find existing Knowledge Items whose headword or meaning contains the query.",
+      { query: z.string().trim().min(1).max(200) },
+      async ({ query }) =>
+        answer(() =>
+          lookup
+            .searchKnowledge(query)
+            .slice(0, limit.candidates)
+            .map(({ id, kind, headword, meaning }) => ({ id, kind, headword, meaning })),
+        ),
+      readOnly,
+    ),
+    tool(
+      "getKnowledge",
+      "Get one Knowledge Item with its examples and the learner's corrections.",
+      { id: z.string().max(200) },
+      async ({ id }) =>
+        answer(() => {
+          const item = lookup.getKnowledge(id);
+          if (!item) return null;
+          const { kind, headword, meaning, examples, corrections } = item;
+          return { id, kind, headword, meaning, examples, corrections };
+        }),
+      readOnly,
+    ),
+    tool(
+      "getLearningHistory",
+      "Get when and with what help the learner used a usage.",
+      { usageId: z.string().max(200) },
+      async ({ usageId }) =>
+        answer(() => lookup.getLearningHistory(usageId).slice(0, limit.history)),
+      readOnly,
+    ),
+    tool(
+      "getRecentMistakes",
+      "Get the learner's recent unresolved mistakes.",
+      {},
+      async () => answer(() => lookup.getRecentMistakes().slice(0, limit.history)),
+      readOnly,
+    ),
+    tool(
+      "getPreviousSessions",
+      "Get recent earlier study days with short excerpts of their notes.",
+      {},
+      async () => answer(() => lookup.getPreviousSessions().slice(0, limit.sessions)),
+      readOnly,
+    ),
+  ];
 }
