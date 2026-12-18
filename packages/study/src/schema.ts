@@ -1,7 +1,23 @@
-import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { AnalysisInput } from "@kotoha/analysis/contract";
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+import type { AnalysisRun, AnalysisSummary } from "./contract";
 
 export const studySessions = sqliteTable("study_sessions", {
   id: text("id").primaryKey(),
   date: text("date").notNull(),
   startedAt: text("started_at").notNull(),
+});
+
+export const analysisRuns = sqliteTable("analysis_runs", {
+  id: text("id").primaryKey(),
+  sessionId: text("session_id")
+    .notNull()
+    .references(() => studySessions.id),
+  noteVersion: integer("note_version").notNull(),
+  // The note text as it was analyzed, so later edits never change what this run saw.
+  input: text("input", { mode: "json" }).$type<AnalysisInput>().notNull(),
+  status: text("status").$type<AnalysisRun["status"]>().notNull(),
+  summary: text("summary", { mode: "json" }).$type<AnalysisSummary>(),
+  error: text("error"),
 });
